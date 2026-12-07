@@ -1,0 +1,271 @@
+import csv
+import io
+
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import DEAL_STAGES, STAGE_PROBABILITY, Account, Activity, Contact, Deal, PmoIntake, Project, User
+from ..security import audit, current_user, require
+from ..services import crm_service
+from ..services.common import get_or_404, parse_date
+from .crud import apply, coerce
+
+router = APIRouter(prefix="/crm", tags=["crm"])
+ACCOUNT_FIELDS = ["name", "industry", "country", "website", "account_head_id", "entity_code", "procurement_system", "zoho_id"]
+DEAL_FIELDS = ["name", "account_id", "deal_type", "amount", "currency", "expected_close", "owner_id", "account_head_id",
+               "client_requester", "description", "zoho_id"]
+CONTACT_FIELDS = ["account_id", "name", "email", "phone", "title"]
+W = ("sales", "pmo")
+
+
+def deal_dict(db: Session, d: Deal) -> dict:
+    out = d.to_dict()
+    out["account_name"] = d.account.name if d.account else None
+    intake = db.query(PmoIntake).filter(PmoIntake.deal_id == d.id).first()
+    out["intake_status"] = intake.status if intake else None
+    out["project_id"] = intake.project_id if intake else None
+    return out
+
+
+# ---------------- accounts
+@router.get("/accounts")
+def accounts(db: Session = Depends(get_db), user=Depends(current_user)):
+    users = {u.id: u.name for u in db.query(User)}
+    out = []
+    for a in db.query(Account).order_by(Account.name):
+        d = a.to_dict()
+        d["account_head"] = users.get(a.account_head_id)
+        d["open_deals"] = db.query(Deal).filter(Deal.account_id == a.id, Deal.stage.notin_(["Closed-Won", "Closed-Lost"])).count()
+        d["projects"] = db.query(Project).filter(Project.account_id == a.id).count()
+        out.append(d)
+    return out
+
+
+@router.get("/accounts/{account_id}")
+def account(account_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    a = get_or_404(db, Account, account_id)
+    d = a.to_dict()
+    d["contacts"] = [c.to_dict() for c in a.contacts]
+    d["deals"] = [deal_dict(db, x) for x in db.query(Deal).filter(Deal.account_id == a.id).order_by(Deal.id.desc())]
+    d["projects"] = [p.to_dict() for p in db.query(Project).filter(Project.account_id == a.id)]
+    return d
+
+
+@router.post("/accounts")
+def create_account(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    if not data.get("name"):
+        raise HTTPException(422, "name is required")
+    a = Account(**coerce(Account, data, ACCOUNT_FIELDS))
+    db.add(a)
+    db.flush()
+    audit(db, user, "create", "Account", a.id)
+    db.commit()
+    return a.to_dict()
+
+
+@router.put("/accounts/{account_id}")
+def update_account(account_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    a = apply(get_or_404(db, Account, account_id), data, ACCOUNT_FIELDS)
+    audit(db, user, "update", "Account", a.id)
+    db.commit()
+    return a.to_dict()
+
+
+# ---------------- contacts
+@router.post("/contacts")
+def create_contact(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    c = Contact(**coerce(Contact, data, CONTACT_FIELDS))
+    db.add(c)
+    db.commit()
+    return c.to_dict()
+
+
+@router.put("/contacts/{cid}")
+def update_contact(cid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    c = apply(get_or_404(db, Contact, cid), data, CONTACT_FIELDS)
+    db.commit()
+    return c.to_dict()
+
+
+@router.delete("/contacts/{cid}")
+def delete_contact(cid: int, db: Session = Depends(get_db), user=Depends(require(*W))):
+    db.delete(get_or_404(db, Contact, cid))
+    db.commit()
+    return {"ok": True}
+
+
+# ---------------- deals
+@router.get("/stages")
+def stages():
+    return [{"stage": s, "probability": STAGE_PROBABILITY[s]} for s in DEAL_STAGES]
+
+
+@router.get("/deals")
+def deals(stage: str | None = None, account_id: int | None = None, db: Session = Depends(get_db), user=Depends(current_user)):
+    q = db.query(Deal)
+    if stage:
+        q = q.filter(Deal.stage == stage)
+    if account_id:
+        q = q.filter(Deal.account_id == account_id)
+    return [deal_dict(db, d) for d in q.order_by(Deal.id.desc())]
+
+
+@router.get("/deals/{deal_id}")
+def deal(deal_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    d = get_or_404(db, Deal, deal_id)
+    out = deal_dict(db, d)
+    users = {u.id: u.name for u in db.query(User)}
+    out["activities"] = [{**a.to_dict(), "user": users.get(a.user_id)} for a in
+                         db.query(Activity).filter(Activity.deal_id == d.id).order_by(Activity.id.desc())]
+    return out
+
+
+@router.post("/deals")
+def create_deal(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    if not data.get("name") or not data.get("account_id"):
+        raise HTTPException(422, "name and account_id are required")
+    d = Deal(**coerce(Deal, data, DEAL_FIELDS))
+    d.owner_id = d.owner_id or user.id
+    if not d.account_head_id:
+        acc = db.get(Account, d.account_id)
+        d.account_head_id = acc.account_head_id if acc else None
+    db.add(d)
+    db.flush()
+    db.add(Activity(deal_id=d.id, kind="System", note="Deal created", user_id=user.id))
+    stage = data.get("stage") or "Qualification"
+    d.probability = STAGE_PROBABILITY.get(stage, 10)
+    if stage != "Qualification":
+        crm_service.change_stage(db, d, stage, user)
+    audit(db, user, "create", "Deal", d.id)
+    db.commit()
+    return deal_dict(db, d)
+
+
+@router.put("/deals/{deal_id}")
+def update_deal(deal_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    d = apply(get_or_404(db, Deal, deal_id), data, DEAL_FIELDS)
+    if data.get("stage") and data["stage"] != d.stage:
+        crm_service.change_stage(db, d, data["stage"], user)
+    audit(db, user, "update", "Deal", d.id)
+    db.commit()
+    return deal_dict(db, d)
+
+
+@router.post("/deals/{deal_id}/stage")
+def set_stage(deal_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    d = crm_service.change_stage(db, get_or_404(db, Deal, deal_id), data.get("stage"), user)
+    audit(db, user, "stage", "Deal", d.id, {"stage": d.stage})
+    db.commit()
+    return deal_dict(db, d)
+
+
+@router.post("/deals/{deal_id}/activities")
+def add_activity(deal_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    get_or_404(db, Deal, deal_id)
+    a = Activity(deal_id=deal_id, kind=data.get("kind") or "Note", note=data.get("note") or "", user_id=user.id)
+    db.add(a)
+    db.commit()
+    return a.to_dict()
+
+
+# ---------------- Zoho CRM migration
+ZOHO_STAGE_MAP = {
+    "qualification": "Qualification", "needs analysis": "Needs Analysis", "value proposition": "Proposal",
+    "id. decision makers": "Needs Analysis", "identify decision makers": "Needs Analysis", "perception analysis": "Needs Analysis",
+    "proposal/price quote": "Proposal", "proposal": "Proposal", "negotiation/review": "Negotiation", "negotiation": "Negotiation",
+    "closed won": "Closed-Won", "closed-won": "Closed-Won", "closed lost": "Closed-Lost", "closed-lost": "Closed-Lost",
+    "closed lost to competition": "Closed-Lost",
+}
+
+
+def _g(row: dict, *names):
+    low = {k.strip().lower(): v for k, v in row.items() if k}
+    for n in names:
+        if low.get(n.lower()) not in (None, ""):
+            return low[n.lower()].strip()
+    return None
+
+
+@router.post("/import/zoho")
+async def import_zoho(kind: str, file: UploadFile = File(...), trigger_handoff: bool = False,
+                      db: Session = Depends(get_db), user=Depends(require("sales", "pmo"))):
+    """Import a Zoho CRM CSV export. kind = accounts | contacts | deals.
+    Historic Closed-Won deals do not create PMO intakes unless trigger_handoff=true."""
+    text = (await file.read()).decode("utf-8-sig", errors="replace")
+    rows = list(csv.DictReader(io.StringIO(text)))
+    created = updated = skipped = 0
+    errors = []
+    accounts_by_name = {a.name.lower(): a for a in db.query(Account)}
+    for i, row in enumerate(rows, start=2):
+        try:
+            if kind == "accounts":
+                name = _g(row, "Account Name", "Name")
+                if not name:
+                    skipped += 1
+                    continue
+                a = accounts_by_name.get(name.lower())
+                fields = dict(industry=_g(row, "Industry"), country=_g(row, "Billing Country", "Country"),
+                              website=_g(row, "Website"), zoho_id=_g(row, "Record Id", "Id", "ACCOUNTID"))
+                if a:
+                    for k, v in fields.items():
+                        if v:
+                            setattr(a, k, v)
+                    updated += 1
+                else:
+                    a = Account(name=name, **fields)
+                    db.add(a)
+                    db.flush()
+                    accounts_by_name[name.lower()] = a
+                    created += 1
+            elif kind == "contacts":
+                acc = accounts_by_name.get((_g(row, "Account Name") or "").lower())
+                name = " ".join(x for x in [_g(row, "First Name"), _g(row, "Last Name")] if x) or _g(row, "Contact Name", "Full Name")
+                if not acc or not name:
+                    skipped += 1
+                    continue
+                db.add(Contact(account_id=acc.id, name=name, email=_g(row, "Email"), phone=_g(row, "Phone", "Mobile"), title=_g(row, "Title")))
+                created += 1
+            elif kind == "deals":
+                acc_name = _g(row, "Account Name")
+                acc = accounts_by_name.get((acc_name or "").lower())
+                if not acc and acc_name:
+                    acc = Account(name=acc_name)
+                    db.add(acc)
+                    db.flush()
+                    accounts_by_name[acc_name.lower()] = acc
+                name = _g(row, "Deal Name", "Potential Name", "Name")
+                if not acc or not name:
+                    skipped += 1
+                    continue
+                zid = _g(row, "Record Id", "Id", "POTENTIALID")
+                stage = ZOHO_STAGE_MAP.get((_g(row, "Stage") or "").lower(), "Qualification")
+                d = db.query(Deal).filter(Deal.zoho_id == zid).first() if zid else None
+                amount = float((_g(row, "Amount") or "0").replace(",", ""))
+                close = _g(row, "Closing Date", "Close Date")
+                vals = dict(name=name, account_id=acc.id, amount=amount, currency=_g(row, "Currency") or "GBP",
+                            expected_close=parse_date(close) if close else None, description=_g(row, "Description"),
+                            client_requester=_g(row, "Contact Name"), account_head_id=acc.account_head_id, zoho_id=zid)
+                if d:
+                    for k, v in vals.items():
+                        setattr(d, k, v)
+                    updated += 1
+                else:
+                    d = Deal(**vals, stage="Qualification", probability=10, owner_id=user.id)
+                    db.add(d)
+                    db.flush()
+                    created += 1
+                if stage != d.stage:
+                    if stage == "Closed-Won" and not trigger_handoff:
+                        d.stage, d.probability = stage, 100
+                    else:
+                        crm_service.change_stage(db, d, stage, user)
+            else:
+                raise HTTPException(422, "kind must be accounts, contacts or deals")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            errors.append({"row": i, "error": str(exc)[:200]})
+    audit(db, user, "import", f"zoho_{kind}", None, {"created": created, "updated": updated})
+    db.commit()
+    return {"kind": kind, "rows": len(rows), "created": created, "updated": updated, "skipped": skipped, "errors": errors[:50]}

@@ -1,0 +1,65 @@
+import { useState } from 'react'
+import { api, fmt } from '../api'
+import { Badge, CURRENCIES, FormModal, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
+
+const ROLES = ['admin', 'sales', 'pmo', 'finance', 'management'].map((r) => ({ v: r, l: r }))
+const TITLES = ['Administrator', 'CFO', 'Account Head', 'Sales Director', 'SOW Lead', 'PMO Lead', 'PMO Head', 'Finance Manager'].map((t) => ({ v: t, l: t }))
+
+function CrudTab({ path, cols, fields, title, initial = {} }) {
+  const [rows, reload] = useLoad(path)
+  const [edit, setEdit] = useState(null)
+  const act = useAction()
+  return (
+    <>
+      <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 12 }}><button className="primary" onClick={() => setEdit('new')}>Add {title}</button></div>
+      <div className="card flush"><Table rows={rows} onRow={(r) => setEdit(r)} cols={cols} /></div>
+      {edit && <FormModal title={edit === 'new' ? `Add ${title}` : `Edit ${title}`} fields={fields} initial={edit === 'new' ? initial : edit} onClose={() => setEdit(null)}
+        onSubmit={async (v) => { await act(() => (edit === 'new' ? api.post(path, v) : api.put(`${path}/${edit.id}`, v)), 'Saved'); setEdit(null); reload() }} />}
+    </>
+  )
+}
+
+export default function Admin() {
+  const { user } = useApp()
+  const [tab, setTab] = useState('Rate card')
+  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
+  return (
+    <>
+      <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>
+      <Tabs tabs={tabs} on={tab} set={setTab} />
+      {tab === 'Rate card' && <CrudTab path="/rate-cards" title="rate" initial={{ currency: 'GBP', location: 'Offshore' }}
+        cols={[{ h: 'Role', k: 'role' }, { h: 'Location', k: 'location' }, { h: 'Currency', k: 'currency' }, { h: 'Bill / day', n: 1, k: 'bill_rate_day' }, { h: 'Cost / day', n: 1, k: 'cost_rate_day' },
+          { h: 'Margin', n: 1, r: (r) => fmt.pct(((r.bill_rate_day - r.cost_rate_day) / r.bill_rate_day) * 100) }]}
+        fields={[{ k: 'role', label: 'Role', required: true }, { k: 'location', label: 'Location', type: 'select', options: [{ v: 'Offshore', l: 'Offshore' }, { v: 'Onshore', l: 'Onshore' }] },
+          { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES }, { k: 'bill_rate_day', label: 'Bill rate / day', type: 'number', required: true },
+          { k: 'cost_rate_day', label: 'Cost rate / day', type: 'number', required: true }]} />}
+      {tab === 'Employees' && <CrudTab path="/employees" title="employee" initial={{ location: 'India', cost_currency: 'GBP', active: true }}
+        cols={[{ h: 'Code', k: 'emp_code' }, { h: 'Name', k: 'name' }, { h: 'Designation', k: 'designation' }, { h: 'Location', k: 'location' },
+          { h: 'Cost / day', n: 1, r: (e) => fmt.money(e.cost_rate_day, e.cost_currency) }, { h: 'Status', r: (e) => <Badge s={e.active ? 'Active' : 'Inactive'} tone={e.active ? 'green' : ''} /> }]}
+        fields={[{ k: 'emp_code', label: 'Employee ID', required: true }, { k: 'name', label: 'Name', required: true }, { k: 'email', label: 'Email' }, { k: 'designation', label: 'Designation' },
+          { k: 'location', label: 'Location', type: 'select', options: ['India', 'UK', 'USA', 'UAE'].map((x) => ({ v: x, l: x })) }, { k: 'cost_rate_day', label: 'Cost / day', type: 'number' },
+          { k: 'cost_currency', label: 'Cost currency', type: 'select', options: CURRENCIES }, { k: 'zoho_id', label: 'Zoho People id' }, { k: 'active', label: 'Active', type: 'checkbox' }]} />}
+      {tab === 'Billing entities & tax' && <CrudTab path="/admin/entities" title="entity"
+        cols={[{ h: 'Code', k: 'code' }, { h: 'Name', k: 'name' }, { h: 'Currency', k: 'currency' }, { h: 'Tax', r: (e) => `${e.tax_name} ${e.tax_rate}%` },
+          { h: 'Invoice prefix', k: 'invoice_prefix' }, { h: 'Next no.', n: 1, k: 'next_invoice_no' }, { h: 'Terms', n: 1, r: (e) => `${e.payment_terms_days} d` }]}
+        fields={[{ k: 'code', label: 'Code', required: true }, { k: 'name', label: 'Legal name', required: true }, { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES },
+          { k: 'tax_name', label: 'Tax name' }, { k: 'tax_rate', label: 'Tax rate %', type: 'number' }, { k: 'invoice_prefix', label: 'Invoice prefix' },
+          { k: 'next_invoice_no', label: 'Next invoice number', type: 'number' }, { k: 'payment_terms_days', label: 'Payment terms (days)', type: 'number' }]} />}
+      {tab === 'FX rates' && <CrudTab path="/admin/fx-rates" title="FX rate"
+        cols={[{ h: 'Currency', k: 'currency' }, { h: 'Rate to reporting currency', n: 1, k: 'rate_to_reporting' }, { h: 'Updated', r: (r) => fmt.date(r.created_at) }]}
+        fields={[{ k: 'currency', label: 'Currency', required: true }, { k: 'rate_to_reporting', label: '1 unit = x GBP', type: 'number', required: true }]} />}
+      {tab === 'Users' && <CrudTab path="/users" title="user" initial={{ role: 'pmo' }}
+        cols={[{ h: 'Name', k: 'name' }, { h: 'Email', k: 'email' }, { h: 'Role', k: 'role' }, { h: 'Title', k: 'title' }, { h: 'Status', r: (u) => <Badge s={u.active ? 'Active' : 'Disabled'} tone={u.active ? 'green' : 'red'} /> }]}
+        fields={[{ k: 'name', label: 'Name', required: true }, { k: 'email', label: 'Email', type: 'email', required: true }, { k: 'role', label: 'Role', type: 'select', options: ROLES },
+          { k: 'title', label: 'Title (drives reconciliation sign-off)', type: 'select', options: TITLES }, { k: 'password', label: 'Password (set / reset)', type: 'password' },
+          { k: 'active', label: 'Active', type: 'checkbox' }]} />}
+      {tab === 'Audit log' && <AuditLog />}
+    </>
+  )
+}
+
+function AuditLog() {
+  const [rows] = useLoad('/admin/audit?limit=300')
+  return <div className="card flush"><Table rows={rows} cols={[{ h: 'When', r: (a) => new Date(a.created_at).toLocaleString('en-GB') }, { h: 'User', k: 'user' },
+    { h: 'Action', k: 'action' }, { h: 'Entity', r: (a) => `${a.entity}${a.entity_id ? ` #${a.entity_id}` : ''}` }, { h: 'Detail', r: (a) => <span className="mono small">{JSON.stringify(a.detail).slice(0, 120)}</span> }]} /></div>
+}

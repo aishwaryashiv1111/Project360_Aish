@@ -1,0 +1,131 @@
+import { useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { api, fmt } from '../api'
+import { Badge, CURRENCIES, FormModal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
+
+const STAGES = ['Qualification', 'Needs Analysis', 'Proposal', 'Negotiation', 'Closed-Won', 'Closed-Lost']
+
+function dealFields(accounts, users, edit) {
+  return [
+    { k: 'name', label: 'Deal name', required: true, full: true },
+    { k: 'account_id', label: 'Account', type: 'select', num: true, required: true, options: opts(accounts) },
+    { k: 'deal_type', label: 'Type', type: 'select', options: [{ v: 'New', l: 'New' }, { v: 'Extension', l: 'Extension' }] },
+    { k: 'amount', label: 'Value', type: 'number', required: true },
+    { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES },
+    { k: 'expected_close', label: 'Expected close', type: 'date' },
+    !edit && { k: 'stage', label: 'Stage', type: 'select', options: STAGES.slice(0, 4).map((s) => ({ v: s, l: s })) },
+    { k: 'account_head_id', label: 'Account Head', type: 'select', num: true, options: opts(users), help: 'Defaults to the account’s head' },
+    { k: 'client_requester', label: 'Client requester', placeholder: 'Client contact raising the SOW' },
+    { k: 'description', label: 'Description', type: 'textarea', full: true },
+  ].filter(Boolean)
+}
+
+export function Deals() {
+  const [params] = useSearchParams()
+  const [rows, reload] = useLoad('/crm/deals')
+  const [accounts] = useLoad('/crm/accounts')
+  const [users] = useLoad('/users')
+  const [view, setView] = useState('Board')
+  const [show, setShow] = useState(params.get('new') ? 'new' : null)
+  const act = useAction()
+  const nav = useNavigate()
+  const move = async (d, stage) => { await act(() => api.post(`/crm/deals/${d.id}/stage`, { stage }), stage === 'Closed-Won' ? 'Closed-Won: PMO intake and project created' : `Moved to ${stage}`); reload() }
+  return (
+    <>
+      <div className="page-head">
+        <div><h1>Deals</h1><p>Moving a deal to <b>Closed-Won</b> automatically raises a PMO intake and creates the project.</p></div>
+        <button className="primary" onClick={() => setShow('new')}>New deal</button>
+      </div>
+      <Tabs tabs={['Board', 'List']} on={view} set={setView} />
+      {view === 'Board' ? (
+        <div className="kanban">
+          {STAGES.map((s) => {
+            const ds = (rows || []).filter((d) => d.stage === s)
+            const total = ds.reduce((a, d) => a + d.amount, 0)
+            return (
+              <div className="col" key={s}>
+                <h3><span>{s}</span><span className="muted">{ds.length}</span></h3>
+                {ds.map((d) => (
+                  <div className="dcard" key={d.id} onClick={() => nav(`/deals/${d.id}`)}>
+                    <div className="t">{d.name}</div>
+                    <div className="s">{d.account_name}</div>
+                    <div className="row" style={{ justifyContent: 'space-between', marginTop: 6 }}>
+                      <b>{fmt.money(d.amount, d.currency)}</b>
+                      {d.intake_status && <Badge s={`PMO: ${d.intake_status}`} tone={d.intake_status === 'New' ? 'amber' : 'green'} />}
+                    </div>
+                    {!s.startsWith('Closed') && (
+                      <select className="small" style={{ marginTop: 8 }} value="" onClick={(e) => e.stopPropagation()} onChange={(e) => e.target.value && move(d, e.target.value)}>
+                        <option value="">Move to…</option>{STAGES.filter((x) => x !== s).map((x) => <option key={x}>{x}</option>)}
+                      </select>
+                    )}
+                  </div>
+                ))}
+                {ds.length > 0 && <div className="muted small">Total {fmt.num(total, 0)}</div>}
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="card flush">
+          <Table rows={rows} onRow={(d) => nav(`/deals/${d.id}`)} cols={[
+            { h: 'Deal', r: (d) => <b>{d.name}</b> }, { h: 'Account', k: 'account_name' }, { h: 'Stage', r: (d) => <Badge s={d.stage} /> },
+            { h: 'Type', k: 'deal_type' }, { h: 'Prob.', n: 1, r: (d) => `${d.probability}%` }, { h: 'Close', r: (d) => fmt.date(d.expected_close) },
+            { h: 'Value', n: 1, r: (d) => fmt.money(d.amount, d.currency) }, { h: 'PMO', r: (d) => d.intake_status ? <Badge s={d.intake_status} /> : '' },
+          ]} />
+        </div>
+      )}
+      {show === 'new' && <FormModal title="New deal" fields={dealFields(accounts, users)} onClose={() => setShow(null)}
+        initial={{ currency: 'GBP', deal_type: 'New', stage: 'Qualification', account_id: params.get('new') ? Number(params.get('new')) : undefined }}
+        onSubmit={async (v) => { const d = await act(() => api.post('/crm/deals', v), 'Deal created'); setShow(null); nav(`/deals/${d.id}`) }} />}
+    </>
+  )
+}
+
+export function DealDetail() {
+  const { id } = useParams()
+  const [d, reload] = useLoad(`/crm/deals/${id}`)
+  const [accounts] = useLoad('/crm/accounts')
+  const [users] = useLoad('/users')
+  const [edit, setEdit] = useState(false)
+  const [note, setNote] = useState('')
+  const act = useAction()
+  if (!d) return <div className="empty">Loading…</div>
+  const closed = d.stage.startsWith('Closed')
+  return (
+    <>
+      <div className="page-head">
+        <div><p><Link to="/deals">Deals</Link> / <Link to={`/accounts/${d.account_id}`}>{d.account_name}</Link></p><h1>{d.name}</h1></div>
+        <div className="row">
+          <button onClick={() => setEdit(true)}>Edit</button>
+          {d.project_id && <Link to={`/projects/${d.project_id}`}><button className="primary">Open project</button></Link>}
+        </div>
+      </div>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="flow">
+          {STAGES.map((s) => (
+            <button key={s} className={`sm ${d.stage === s ? 'primary' : ''}`} disabled={closed || d.stage === s}
+              onClick={async () => { await act(() => api.post(`/crm/deals/${id}/stage`, { stage: s }), s === 'Closed-Won' ? 'Closed-Won: handed to PMO' : `Moved to ${s}`); reload() }}>{s}</button>
+          ))}
+        </div>
+        <div className="meta">
+          <div><span>Value</span><b>{fmt.money(d.amount, d.currency)}</b></div><div><span>Probability</span><b>{d.probability}%</b></div>
+          <div><span>Type</span><b>{d.deal_type}</b></div><div><span>Expected close</span><b>{fmt.date(d.expected_close)}</b></div>
+          <div><span>Account Head</span><b>{users?.find((u) => u.id === d.account_head_id)?.name || '—'}</b></div>
+          <div><span>Client requester</span><b>{d.client_requester || '—'}</b></div>
+          <div><span>PMO intake</span><b>{d.intake_status ? <Badge s={d.intake_status} /> : '—'}</b></div>
+        </div>
+        {d.description && <p className="muted">{d.description}</p>}
+      </div>
+      <div className="card">
+        <h2>Activity</h2>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <input placeholder="Log a call, meeting or note…" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} />
+          <button className="primary" disabled={!note} onClick={async () => { await act(() => api.post(`/crm/deals/${id}/activities`, { note, kind: 'Note' })); setNote(''); reload() }}>Add</button>
+        </div>
+        <Table rows={d.activities} cols={[{ h: 'When', r: (a) => fmt.date(a.created_at) }, { h: 'Type', r: (a) => <Badge s={a.kind} /> }, { h: 'Note', k: 'note' }, { h: 'By', r: (a) => a.user || 'System' }]} />
+      </div>
+      {edit && <FormModal title="Edit deal" fields={dealFields(accounts, users, true)} initial={d} onClose={() => setEdit(false)}
+        onSubmit={async (v) => { await act(() => api.put(`/crm/deals/${id}`, v), 'Saved'); setEdit(false); reload() }} />}
+    </>
+  )
+}

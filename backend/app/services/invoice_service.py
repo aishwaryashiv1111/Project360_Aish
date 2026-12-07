@@ -1,0 +1,120 @@
+from datetime import date, datetime, timedelta
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from ..models import Entity, Invoice, Milestone, Project, PurchaseOrder, Reconciliation, Sow, User
+from . import events
+from .common import r2
+
+# Draft -> (Milestone Submitted -> GRN Approved ->) Submitted -> Paid.  Clients without Fieldglass go Draft -> Submitted.
+TRANSITIONS = {
+    "Draft": ["Milestone Submitted", "Submitted", "Cancelled"],
+    "Milestone Submitted": ["GRN Approved", "Draft", "Cancelled"],
+    "GRN Approved": ["Submitted", "Cancelled"],
+    "Submitted": ["Paid", "Cancelled"],
+    "Paid": [],
+    "Cancelled": [],
+}
+
+
+def po_for(db: Session, sow: Sow) -> PurchaseOrder | None:
+    return (db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == sow.id, PurchaseOrder.status == "Received")
+            .order_by(PurchaseOrder.id.desc()).first())
+
+
+def po_consumed(db: Session, po: PurchaseOrder) -> float:
+    return sum(i.subtotal for i in db.query(Invoice).filter(Invoice.po_id == po.id, Invoice.status != "Cancelled"))
+
+
+def _checks(db: Session, sow: Sow, amount: float, override_reason: str | None, user: User) -> PurchaseOrder | None:
+    if sow.status != "Signed":
+        raise HTTPException(400, "SOW must be Signed before invoicing")
+    po = po_for(db, sow)
+    if not po:  # BR-04
+        if not override_reason:
+            raise HTTPException(400, "No received PO for this SOW. Finance can override with a reason.")
+        if user.role not in ("finance", "admin"):
+            raise HTTPException(403, "Only Finance can invoice without a PO")
+        return None
+    remaining = po.amount - po_consumed(db, po)
+    if amount - remaining > 0.005:  # BR-05
+        raise HTTPException(400, f"Invoice {amount:,.2f} exceeds remaining PO balance {remaining:,.2f} on PO {po.po_number}")
+    return po
+
+
+def _new_invoice(db: Session, sow: Sow, kind: str, lines: list, period: str | None, po, override_reason, **extra) -> Invoice:
+    entity = db.query(Entity).filter(Entity.code == sow.entity_code).first()
+    subtotal = r2(sum(l["amount"] for l in lines))
+    tax_rate = entity.tax_rate if entity else 0
+    tax = r2(subtotal * tax_rate / 100)
+    inv = Invoice(sow_id=sow.id, project_id=sow.project_id, po_id=po.id if po else None, kind=kind, period=period,
+                  currency=sow.currency, entity_code=sow.entity_code, subtotal=subtotal, tax_name=entity.tax_name if entity else None,
+                  tax_rate=tax_rate, tax=tax, total=r2(subtotal + tax), status="Draft", lines=lines,
+                  override_reason=override_reason, **extra)
+    db.add(inv)
+    db.flush()
+    events.emit(db, "invoice.created", {"invoice_id": inv.id, "sow_id": sow.id, "kind": kind, "total": inv.total, "currency": inv.currency})
+    return inv
+
+
+def invoice_milestone(db: Session, ms: Milestone, user: User, override_reason: str | None = None) -> Invoice:
+    if ms.status == "Invoiced":  # BR-07
+        raise HTTPException(400, "Milestone already invoiced")
+    if ms.status != "Completed":
+        raise HTTPException(400, "Mark the milestone Completed first")
+    sow = db.get(Sow, ms.sow_id)
+    po = _checks(db, sow, ms.amount, override_reason, user)
+    inv = _new_invoice(db, sow, "Milestone", [{"description": f"{sow.number} · {ms.name}", "quantity": 1, "rate": ms.amount, "amount": ms.amount}],
+                       ms.completed_on.strftime("%Y-%m") if ms.completed_on else None, po, override_reason, milestone_id=ms.id)
+    ms.status = "Invoiced"
+    return inv
+
+
+def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason: str | None = None) -> Invoice:
+    """Month-end T&M invoice from the approved reconciliation (actual days x SOW day rate)."""
+    project = db.get(Project, sow.project_id)
+    rec = db.query(Reconciliation).filter(Reconciliation.account_id == project.account_id, Reconciliation.month == month).first()
+    if not rec or rec.status != "Approved":
+        raise HTTPException(400, f"Timesheet reconciliation for {month} must be Approved (SOW Lead → PMO Lead → PMO Head) before invoicing")
+    if db.query(Invoice).filter(Invoice.sow_id == sow.id, Invoice.period == month, Invoice.kind == "Monthly",
+                                Invoice.status != "Cancelled").first():
+        raise HTTPException(400, f"A {month} invoice already exists for {sow.number}")
+    lines = []
+    for ln in rec.snapshot.get("lines", []):
+        if ln["sow_id"] == sow.id and ln["actual_days"] > 0 and ln["bill_rate_day"]:
+            lines.append({"description": f"{ln['staff_name']} · {ln.get('role') or ''} · {ln.get('team') or ''}".strip(" ·"),
+                          "quantity": ln["actual_days"], "unit": "days", "rate": ln["bill_rate_day"],
+                          "amount": r2(ln["actual_days"] * ln["bill_rate_day"])})
+    if not lines:
+        raise HTTPException(400, f"No billable days for {sow.number} in {month}")
+    amount = sum(l["amount"] for l in lines)
+    po = _checks(db, sow, amount, override_reason, user)
+    return _new_invoice(db, sow, "Monthly", lines, month, po, override_reason, reconciliation_id=rec.id)
+
+
+def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=None, ariba_ref=None, paid_date=None) -> Invoice:
+    if to not in TRANSITIONS.get(inv.status, []):
+        raise HTTPException(400, f"Cannot move invoice from {inv.status} to {to}")
+    if to == "Milestone Submitted":
+        if not (fieldglass_ref or inv.fieldglass_ref):
+            raise HTTPException(400, "Fieldglass milestone reference required")
+        inv.fieldglass_ref = fieldglass_ref or inv.fieldglass_ref
+    if to == "Submitted":
+        inv.ariba_ref = ariba_ref or inv.ariba_ref
+        if not inv.number:
+            entity = db.query(Entity).filter(Entity.code == inv.entity_code).first()
+            inv.number = f"{entity.invoice_prefix}-{datetime.utcnow():%Y}-{entity.next_invoice_no:04d}"
+            entity.next_invoice_no += 1
+            inv.issue_date = date.today()
+            inv.due_date = date.today() + timedelta(days=entity.payment_terms_days)
+    if to == "Paid":
+        inv.paid_date = paid_date or date.today()
+    if to == "Cancelled" and inv.milestone_id:
+        ms = db.get(Milestone, inv.milestone_id)
+        if ms:
+            ms.status = "Completed"
+    old = inv.status
+    inv.status = to
+    events.emit(db, "invoice.status_changed", {"invoice_id": inv.id, "from": old, "to": to, "by": user.name})
+    return inv

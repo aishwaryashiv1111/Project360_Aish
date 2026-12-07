@@ -1,0 +1,103 @@
+import { useState } from 'react'
+import { api, fmt, lastMonth } from '../api'
+import { Badge, Flow, FormModal, Kpi, Modal, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
+
+const INV_FLOW = ['Draft', 'Milestone Submitted', 'GRN Approved', 'Submitted', 'Paid']
+
+export default function Invoices() {
+  const [tab, setTab] = useState('Ready to invoice')
+  const [month, setMonth] = useState(lastMonth())
+  const [bill, reloadBill] = useLoad(`/invoices/billable?month=${month}`)
+  const [rows, reload] = useLoad('/invoices')
+  const [open, setOpen] = useState(null)
+  const [override, setOverride] = useState(null)
+  const { user } = useApp()
+  const act = useAction()
+  const refresh = () => { reload(); reloadBill() }
+  // req = { path, body }: re-sent with override_reason if Finance chooses to bill before the PO arrives
+  const create = async (req, okMsg) => {
+    try { const inv = await act(() => api.post(req.path, req.body || {}), okMsg); refresh(); setOpen(inv.id) } catch (e) {
+      if (/No received PO/.test(e.message) && ['finance', 'admin'].includes(user.role)) setOverride(req)
+    }
+  }
+  const open$ = (rows || []).filter((i) => !['Paid', 'Cancelled'].includes(i.status))
+  return (
+    <>
+      <div className="page-head"><div><h1>Invoicing</h1>
+        <p>Milestone invoices when a milestone is completed; month-end T&amp;M invoices from the approved timesheet reconciliation. Every invoice is checked against the PO balance.</p></div></div>
+      <div className="grid g4" style={{ marginBottom: 16 }}>
+        <Kpi label="Drafts" value={(rows || []).filter((i) => i.status === 'Draft').length} />
+        <Kpi label="With client (Fieldglass / GRN)" value={(rows || []).filter((i) => ['Milestone Submitted', 'GRN Approved'].includes(i.status)).length} />
+        <Kpi label="Submitted, unpaid" value={(rows || []).filter((i) => i.status === 'Submitted').length} />
+        <Kpi label="Overdue" value={(rows || []).filter((i) => i.overdue).length} warn={(rows || []).some((i) => i.overdue)} />
+      </div>
+      <Tabs tabs={['Ready to invoice', 'Open invoices', 'All invoices']} on={tab} set={setTab} />
+      {tab === 'Ready to invoice' && (
+        <>
+          <div className="row" style={{ marginBottom: 12 }}><span className="muted">Month for T&amp;M billing</span>
+            <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 170 }} /></div>
+          <div className="grid g2">
+            <div className="card flush"><h2>Completed milestones</h2>
+              <Table rows={bill?.milestones} empty="No completed, un-invoiced milestones" cols={[{ h: 'SOW', k: 'sow_number' }, { h: 'Account', k: 'account' },
+                { h: 'Milestone', k: 'name' }, { h: 'Amount', n: 1, r: (m) => fmt.money(m.amount, m.currency) },
+                { h: '', r: (m) => <button className="sm primary" onClick={() => create({ path: `/invoices/milestone/${m.id}` }, 'Milestone invoice drafted')}>Create invoice</button> }]} /></div>
+            <div className="card flush"><h2>Month-end T&amp;M ({fmt.month(month)})</h2>
+              <Table rows={bill?.monthly} empty="No signed T&M SOWs" cols={[{ h: 'SOW', r: (s) => <>{s.sow_number}<div className="small muted">{s.account}</div></> },
+                { h: 'Reconciliation', r: (s) => <Badge s={s.recon_status} tone={s.recon_status === 'Approved' ? 'green' : 'amber'} /> },
+                { h: 'Invoiceable', n: 1, r: (s) => fmt.money(s.invoiceable_value, s.currency) },
+                { h: '', r: (s) => s.invoice_id ? <button className="sm" onClick={() => setOpen(s.invoice_id)}>View invoice</button>
+                  : <button className="sm primary" disabled={s.recon_status !== 'Approved'} title={s.recon_status !== 'Approved' ? 'Reconciliation must be approved first' : ''}
+                    onClick={() => create({ path: '/invoices/monthly', body: { sow_id: s.sow_id, month } }, 'Monthly invoice drafted')}>Create invoice</button> }]} /></div>
+          </div>
+        </>
+      )}
+      {tab !== 'Ready to invoice' && (
+        <div className="card flush">
+          <Table rows={tab === 'Open invoices' ? open$ : rows} onRow={(i) => setOpen(i.id)} cols={[
+            { h: 'Number', r: (i) => <b>{i.number || 'Draft'}</b> }, { h: 'Account', k: 'account' }, { h: 'SOW', k: 'sow_number' }, { h: 'Kind', k: 'kind' },
+            { h: 'Period', r: (i) => fmt.month(i.period) }, { h: 'PO', k: 'po_number' }, { h: 'Total', n: 1, r: (i) => fmt.money(i.total, i.currency) },
+            { h: 'Due', r: (i) => <span className={i.overdue ? 'badge red' : ''}>{fmt.date(i.due_date)}</span> }, { h: 'Status', r: (i) => <Badge s={i.status} /> }]} />
+        </div>
+      )}
+      {open && <InvoiceModal id={open} onClose={() => { setOpen(null); refresh() }} />}
+      {override && <FormModal title="Invoice without a received PO" submitLabel="Create with override" onClose={() => setOverride(null)}
+        fields={[{ k: 'reason', label: 'Reason (recorded on the invoice and in the audit log)', type: 'textarea', required: true, full: true }]}
+        onSubmit={async (v) => { const req = override; setOverride(null); await create({ ...req, body: { ...(req.body || {}), override_reason: v.reason } }, 'Invoice drafted with Finance override')         }} />}
+    </>
+  )
+}
+
+function InvoiceModal({ id, onClose }) {
+  const [i, reload] = useLoad(`/invoices/${id}`)
+  const [step, setStep] = useState(null)
+  const act = useAction()
+  if (!i) return null
+  return (
+    <Modal title={`${i.number || 'Draft invoice'} · ${i.account}`} onClose={onClose} wide>
+      {i.status !== 'Cancelled' && <Flow steps={INV_FLOW} current={i.status} />}
+      <div className="meta" style={{ marginBottom: 14 }}>
+        <div><span>SOW</span><b>{i.sow_number}</b></div><div><span>PO</span><b>{i.po_number || (i.override_reason ? 'Override' : '—')}</b></div>
+        <div><span>Kind / period</span><b>{i.kind} · {fmt.month(i.period)}</b></div><div><span>Entity</span><b>{i.entity_code}</b></div>
+        <div><span>Fieldglass ref</span><b>{i.fieldglass_ref || '—'}</b></div><div><span>Ariba ref</span><b>{i.ariba_ref || '—'}</b></div>
+        <div><span>Issued</span><b>{fmt.date(i.issue_date)}</b></div><div><span>Due</span><b>{fmt.date(i.due_date)}</b></div>
+      </div>
+      {i.override_reason && <div className="alert">Raised without a received PO. Reason: {i.override_reason}</div>}
+      <Table rows={i.lines} cols={[{ h: 'Description', k: 'description' }, { h: 'Qty', n: 1, r: (l) => `${fmt.num(l.quantity, 2)} ${l.unit || ''}` },
+        { h: 'Rate', n: 1, r: (l) => fmt.num(l.rate, 2) }, { h: 'Amount', n: 1, r: (l) => fmt.money(l.amount, i.currency) }]}
+        foot={<>
+          <tr className="total"><td colSpan={3} className="n">Subtotal</td><td className="n">{fmt.money(i.subtotal, i.currency)}</td></tr>
+          <tr><td colSpan={3} className="n">{i.tax_name} @ {i.tax_rate}%</td><td className="n">{fmt.money(i.tax, i.currency)}</td></tr>
+          <tr className="total"><td colSpan={3} className="n">Total</td><td className="n">{fmt.money(i.total, i.currency)}</td></tr></>} />
+      <div className="modal-actions" style={{ justifyContent: 'space-between' }}>
+        <button onClick={() => api.openDoc(`/invoices/${id}/document`)}>Print / PDF</button>
+        <div className="row">{i.allowed_transitions.map((to) => <button key={to} className={to === 'Cancelled' ? 'danger' : 'primary'} onClick={() => setStep(to)}>
+          {{ 'Milestone Submitted': 'Submitted in Fieldglass', 'GRN Approved': 'GRN approved', Submitted: 'Submit invoice (Ariba / client)', Paid: 'Mark paid', Cancelled: 'Cancel', Draft: 'Back to draft' }[to] || to}</button>)}</div>
+      </div>
+      {step && <FormModal title={step} submitLabel="Confirm" onClose={() => setStep(null)}
+        fields={step === 'Milestone Submitted' ? [{ k: 'fieldglass_ref', label: 'Fieldglass milestone / GRN request reference', required: true, full: true }]
+          : step === 'Submitted' ? [{ k: 'ariba_ref', label: 'Ariba invoice reference (if applicable)', full: true, help: 'An invoice number is assigned now' }]
+          : step === 'Paid' ? [{ k: 'paid_date', label: 'Payment date', type: 'date' }] : [{ k: 'note', label: 'Confirm', full: true, placeholder: 'Optional note' }]}
+        onSubmit={async (v) => { await act(() => api.post(`/invoices/${id}/transition`, { to: step, ...v }), `Invoice: ${step}`); setStep(null); reload() }} />}
+    </Modal>
+  )
+}

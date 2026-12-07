@@ -1,0 +1,160 @@
+import csv
+import io
+import secrets
+from datetime import date
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..db import get_db
+from ..integrations import zoho
+from ..models import (AuditLog, Deal, Entity, Event, FxRate, IntegrationRun, Invoice, Project, RateCard, User, Webhook)
+from ..security import current_user, require
+from ..services import events, report_service
+from ..services.common import get_or_404
+from .crud import crud_router
+
+reports = APIRouter(prefix="/reports", tags=["reports"])
+integrations = APIRouter(prefix="/integrations", tags=["integrations"])
+admin = APIRouter(prefix="/admin", tags=["admin"])
+
+entities_router = crud_router(Entity, "/admin/entities", ["code", "name", "currency", "tax_name", "tax_rate", "invoice_prefix",
+                                                          "next_invoice_no", "payment_terms_days"], ("finance",), ("code", "name"))
+fx_router = crud_router(FxRate, "/admin/fx-rates", ["currency", "rate_to_reporting"], ("finance",), ("currency", "rate_to_reporting"))
+ratecard_router = crud_router(RateCard, "/rate-cards", ["role", "location", "currency", "bill_rate_day", "cost_rate_day"],
+                              ("finance", "pmo"), ("role",), order=RateCard.role)
+
+VIEW = ("management", "finance", "pmo", "sales")
+
+
+# ------------------------------------------------------------ reports
+@reports.get("/dashboard")
+def dashboard(year: int | None = None, db: Session = Depends(get_db), user=Depends(current_user)):
+    return report_service.dashboard(db, year or date.today().year)
+
+
+@reports.get("/monthly")
+def monthly(year: int | None = None, db: Session = Depends(get_db), user=Depends(require(*VIEW))):
+    return {"currency": settings.reporting_currency, "rows": report_service.monthly(db, year or date.today().year)}
+
+
+@reports.get("/pnl")
+def pnl(year: int | None = None, db: Session = Depends(get_db), user=Depends(require("management", "finance", "pmo"))):
+    return report_service.pnl(db, year)
+
+
+@reports.get("/pipeline")
+def pipeline(db: Session = Depends(get_db), user=Depends(require(*VIEW))):
+    return report_service.pipeline(db)
+
+
+@reports.get("/receivables")
+def receivables(db: Session = Depends(get_db), user=Depends(require("management", "finance", "pmo"))):
+    return report_service.receivables(db)
+
+
+@reports.get("/export/{name}.csv")
+def export_csv(name: str, year: int | None = None, db: Session = Depends(get_db), user=Depends(require("management", "finance", "pmo"))):
+    y = year or date.today().year
+    rows = {"pnl": lambda: report_service.pnl(db, y)["projects"], "monthly": lambda: report_service.monthly(db, y),
+            "pipeline": lambda: report_service.pipeline(db)["stages"], "receivables": lambda: report_service.receivables(db)["invoices"]}
+    if name not in rows:
+        raise HTTPException(404, "Unknown report")
+    data = rows[name]()
+    buf = io.StringIO()
+    if data:
+        w = csv.DictWriter(buf, fieldnames=list(data[0].keys()))
+        w.writeheader()
+        w.writerows(data)
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": f"attachment; filename=project360_{name}_{y}.csv"})
+
+
+# ------------------------------------------------------------ integrations
+@integrations.get("/status")
+def status(db: Session = Depends(get_db), user=Depends(current_user)):
+    runs = db.query(IntegrationRun).order_by(IntegrationRun.id.desc()).limit(30).all()
+    live_ready = bool(settings.zoho_client_id and settings.zoho_client_secret and settings.zoho_refresh_token)
+    return {
+        "zoho_mode": settings.zoho_mode, "live_credentials_present": live_ready,
+        "zoho_people": {"base_url": settings.zoho_people_url},
+        "zoho_analytics": {"base_url": settings.zoho_analytics_url, "workspace_set": bool(settings.zoho_analytics_workspace_id),
+                           "ctr_view_set": bool(settings.zoho_analytics_ctr_view_id)},
+        "runs": [r.to_dict() for r in runs], "event_types": events.EVENT_TYPES,
+    }
+
+
+@integrations.post("/zoho-analytics/push")
+def push_analytics(data: dict = Body(default={}), db: Session = Depends(get_db), user=Depends(require("finance", "pmo"))):
+    y = int(data.get("year") or date.today().year)
+    pnl = report_service.pnl(db, y)
+    tables = {
+        "deals": [{k: v for k, v in d.to_dict().items()} for d in db.query(Deal)],
+        "projects": [p.to_dict() for p in db.query(Project)],
+        "invoices": [{k: v for k, v in i.to_dict().items() if k != "lines"} for i in db.query(Invoice)],
+        "pnl": pnl["projects"], "monthly": report_service.monthly(db, y),
+    }
+    try:
+        result = zoho.analytics_push(db, tables)
+    except zoho.ZohoError as e:
+        zoho.record_run(db, "zoho_analytics_push", "error", {"error": str(e)})
+        db.commit()
+        raise HTTPException(502, str(e))
+    zoho.record_run(db, "zoho_analytics_push", "success", result)
+    events.emit(db, "analytics.pushed", result)
+    db.commit()
+    return result
+
+
+@integrations.post("/zoho-people/employees")
+def sync_employees(db: Session = Depends(get_db), user=Depends(require("pmo"))):
+    from ..models import Employee
+    try:
+        rows = zoho.people_fetch_employees()
+    except zoho.ZohoError as e:
+        raise HTTPException(502, str(e))
+    created = 0
+    for r in rows:
+        if r.get("emp_code") and not db.query(Employee).filter(Employee.emp_code == r["emp_code"]).first():
+            db.add(Employee(**r))
+            created += 1
+    zoho.record_run(db, "zoho_people_employees", "success", {"fetched": len(rows), "created": created})
+    db.commit()
+    return {"mode": settings.zoho_mode, "fetched": len(rows), "created": created,
+            "note": "Mock mode returns no employees; seed data is already loaded." if settings.zoho_mode != "live" else None}
+
+
+@integrations.get("/webhooks")
+def list_hooks(db: Session = Depends(get_db), user=Depends(require("admin"))):
+    return [h.to_dict() for h in db.query(Webhook)]
+
+
+@integrations.post("/webhooks")
+def add_hook(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require("admin"))):
+    if not str(data.get("url", "")).startswith(("http://", "https://")):
+        raise HTTPException(422, "url must be http(s)")
+    h = Webhook(url=data["url"], events=data.get("events") or ["*"], secret=data.get("secret") or secrets.token_hex(16))
+    db.add(h)
+    db.commit()
+    return h.to_dict()
+
+
+@integrations.delete("/webhooks/{hid}")
+def del_hook(hid: int, db: Session = Depends(get_db), user=Depends(require("admin"))):
+    db.delete(get_or_404(db, Webhook, hid))
+    db.commit()
+    return {"ok": True}
+
+
+@integrations.get("/events")
+def list_events(limit: int = 100, db: Session = Depends(get_db), user=Depends(current_user)):
+    return [e.to_dict() for e in db.query(Event).order_by(Event.id.desc()).limit(min(limit, 500))]
+
+
+# ------------------------------------------------------------ admin
+@admin.get("/audit")
+def audit_log(limit: int = 200, db: Session = Depends(get_db), user=Depends(require("admin", "finance"))):
+    names = {u.id: u.name for u in db.query(User)}
+    return [{**a.to_dict(), "user": names.get(a.user_id)} for a in db.query(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 1000))]

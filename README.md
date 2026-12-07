@@ -1,0 +1,128 @@
+# Project 360
+
+Sandhata's Lead-to-Cash platform. It replaces Zoho CRM and the manual SOW / PO / timesheet / invoicing work in the PMO and Finance teams.
+
+```
+CRM deal ─▶ Closed-Won ─▶ PMO inbox ─▶ SOW (from template) ─▶ review ─▶ signed
+   ─▶ PO requested & chased ─▶ PO received ─▶ resource forecast (mandays × rate)
+   ─▶ Zoho People / Analytics timesheets ─▶ month-end reconciliation (SOW Lead → PMO Lead → PMO Head)
+   ─▶ invoice (milestone or month-end T&M) ─▶ Fieldglass GRN ─▶ Ariba ─▶ paid
+   ─▶ Revenue · Cost · P&L · Pipeline · Receivables  ─▶ Zoho Analytics
+```
+
+| Module | What it does |
+|---|---|
+| **CRM** | Accounts, contacts, deals (board + list), activity log, Zoho CRM CSV migration |
+| **PMO inbox** | Every Closed-Won deal creates an intake and a project automatically; PMO accepts and assigns a PM |
+| **SOW templates** | Sandhata and client-specific templates with `{{merge_fields}}` from CRM/project data |
+| **SOWs** | New and extension SOWs, Draft → In Review → Approved → Sent → Signed, versioning, locking, print/PDF |
+| **Resource forecast** | Rate card, people, monthly mandays, revenue / cost / margin per month, variance to SOW value |
+| **Purchase orders** | Auto-raised on signature, chase log with follow-up dates, overdue flags, PO balance tracking |
+| **Timesheets & recon** | Zoho People / Zoho Analytics CTR sync or CSV upload, job-code → SOW mapping, account roster, holidays & leave, defaulters, forecast vs actual, invoiceable value, 3-level sign-off |
+| **Invoicing** | Milestone and month-end T&M invoices, PO checks, tax per billing entity, Fieldglass / GRN / Ariba status, numbering |
+| **Reports** | Management dashboard, P&L by project / account / entity, revenue vs cost by month, pipeline, receivables, CSV export, push to Zoho Analytics |
+| **Integrations** | Zoho People, Zoho Analytics, event log, HMAC-signed webhooks, REST API (`/api/docs`) |
+
+Requirements and design: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+
+---
+
+## Run it in GitHub Codespaces
+
+1. Push this folder to a GitHub repository (see *Push to GitHub* below).
+2. On the repository page: **Code → Codespaces → Create codespace on main**.
+3. Wait for setup (about 3–4 minutes the first time). It installs Python and Node packages, starts PostgreSQL, and starts the app.
+4. The **PORTS** tab opens *Project 360 (UI)* on port 5173. If it doesn't open, click the globe icon next to port 5173.
+5. Sign in as `cfo@sandhata.com` / `Project360!` (other demo users are on the login page).
+
+Useful commands inside the Codespace terminal:
+
+```bash
+bash scripts/start-dev.sh          # (re)start API on :8000 and UI on :5173
+tail -f /tmp/p360-api.log /tmp/p360-ui.log
+cd backend && pytest -q            # run the business-flow tests
+```
+
+The demo data (Vodafone T&M programme, a Northbridge fixed-price SOW waiting on its PO, a new Helios deal in the PMO inbox, three months of timesheets and reconciliations) loads automatically on first start. To start with an empty system set `SEED_DEMO=false` before first start; an admin can then create users.
+
+### Demo users (password `Project360!`)
+
+| Email | Role | Title (drives sign-off) |
+|---|---|---|
+| cfo@sandhata.com | management | CFO |
+| accounthead@sandhata.com | sales | Account Head |
+| sowlead@sandhata.com | pmo | SOW Lead |
+| pmolead@sandhata.com | pmo | PMO Lead |
+| pmohead@sandhata.com | pmo | PMO Head |
+| finance@sandhata.com | finance | Finance Manager |
+| admin@sandhata.com | admin | Administrator |
+
+Change these passwords (Admin → Users) before anyone outside the project team uses the system.
+
+## Connect Zoho (People + Analytics)
+
+The app runs in **mock mode** until Zoho credentials are supplied, so every screen works on day one.
+
+1. In the [Zoho API Console](https://api-console.zoho.in) (use your data centre: `.in`, `.com`, `.eu`) create a **Self Client**.
+2. Generate a grant code with the scopes
+   `ZOHOPEOPLE.timetracker.READ,ZOHOPEOPLE.forms.READ,ZohoAnalytics.data.ALL,ZohoAnalytics.metadata.READ`
+   and exchange it for a **refresh token**.
+3. In GitHub: **Repository → Settings → Secrets and variables → Codespaces**, add
+   `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN`, `ZOHO_ANALYTICS_ORG_ID`, `ZOHO_ANALYTICS_WORKSPACE_ID`, `ZOHO_ANALYTICS_CTR_VIEW_ID`.
+4. Restart the Codespace (or run `bash scripts/start-dev.sh`). When the three OAuth secrets are present the app switches to **live** mode automatically. Integrations → Zoho shows the mode.
+5. If your Zoho account is not on the India data centre, also set `ZOHO_ACCOUNTS_URL`, `ZOHO_PEOPLE_URL`, `ZOHO_ANALYTICS_URL` (see `.env.example`).
+
+Then: **Timesheets & recon → Timesheets (CTR) → Sync from Zoho People** (or *Pull CTR from Zoho Analytics*), map any new job codes once under *Job code mapping*, and build the month's reconciliation.
+
+No credentials yet? Export the CTR from Zoho Analytics as CSV and use **Upload CTR (CSV)**. Both long and wide (one column per day) layouts work; see `samples/`.
+
+## Migrate from Zoho CRM
+
+Zoho CRM → *Setup → Data Administration → Export* → Accounts, Contacts, Deals as CSV.
+In Project 360: **Accounts → Import from Zoho CRM**, import Accounts, then Contacts, then Deals. Zoho stages map to Project 360 stages; historic Closed-Won deals don't flood the PMO inbox unless you tick the option. Re-importing updates records by Zoho Record Id, so you can run it again at cut-over.
+
+## Run locally / in production
+
+```bash
+cp .env.example .env               # set JWT_SECRET
+docker compose up --build          # http://localhost:8000 (UI + API on one port)
+```
+
+Without Docker: Python 3.12 and Node 20, then `bash scripts/setup.sh && bash scripts/start-dev.sh` (uses SQLite if `DATABASE_URL` isn't set).
+
+## Push to GitHub
+
+```bash
+cd project-360
+git init -b main && git add . && git commit -m "Project 360 initial build"
+git remote add origin https://github.com/<org>/<repo>.git
+git push -u origin main
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the backend tests on PostgreSQL and builds the UI on every push.
+
+## Project layout
+
+```
+backend/app/
+  models.py            data model (CRM, PMO, SOW, PO, forecast, timesheets, recon, invoices, events, audit)
+  services/            business rules: crm, sow, recon, invoice, report, events
+  integrations/zoho.py Zoho OAuth, People, Analytics, CTR parsing
+  routers/             REST API
+  seed.py              demo data
+backend/tests/         end-to-end business-flow tests
+frontend/src/pages/    React screens
+.devcontainer/         Codespaces: Python 3.12 + Node 20 + PostgreSQL 16
+docs/                  requirements analysis and architecture
+samples/               example CTR and Zoho CRM CSV files
+```
+
+## Business rules enforced
+
+- A deal can only be Closed-Won with account, value, currency and Account Head; it creates exactly one PMO intake and project.
+- SOWs move Draft → In Review → Approved → Sent to Client → Signed; signed SOWs are locked (changes go in an extension SOW); sending back to Draft bumps the version.
+- Signing a SOW raises a PO request automatically. A received PO needs the client PO number.
+- No invoice without a received PO, unless Finance overrides with a recorded reason. Invoices can't exceed the remaining PO balance.
+- Month-end T&M invoices need that month's reconciliation approved by SOW Lead → PMO Lead → PMO Head (checked against each user's title).
+- A milestone is invoiced once. Invoice numbers are assigned per billing entity when submitted.
+- Every change is written to the audit log and every business event to the event log / webhooks.

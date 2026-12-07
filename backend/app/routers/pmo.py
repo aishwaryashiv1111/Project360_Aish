@@ -1,0 +1,437 @@
+from datetime import date, datetime
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import (Account, Deal, ForecastLine, Invoice, Milestone, PmoIntake, PoChase, Project, PurchaseOrder, Sow,
+                      SowTemplate, User)
+from ..security import audit, current_user, require
+from ..services import events, sow_service
+from ..services.common import get_or_404, r2
+from ..services.invoice_service import po_consumed
+from .crud import apply, coerce
+
+router = APIRouter(tags=["pmo"])
+PMO = ("pmo",)
+PMO_FIN = ("pmo", "finance")
+
+
+def _names(db):
+    return {u.id: u.name for u in db.query(User)}
+
+
+# ================================================================ intakes
+@router.get("/pmo/intakes")
+def intakes(db: Session = Depends(get_db), user=Depends(current_user)):
+    names = _names(db)
+    out = []
+    for i in db.query(PmoIntake).order_by(PmoIntake.id.desc()):
+        d = db.get(Deal, i.deal_id)
+        acc = db.get(Account, d.account_id)
+        proj = db.get(Project, i.project_id) if i.project_id else None
+        out.append({**i.to_dict(), "deal_name": d.name, "account": acc.name, "amount": d.amount, "currency": d.currency,
+                    "account_head": names.get(d.account_head_id), "client_requester": d.client_requester,
+                    "deal_type": d.deal_type, "pm": names.get(i.pm_id), "project_code": proj.code if proj else None})
+    return out
+
+
+@router.post("/pmo/intakes/{intake_id}/accept")
+def accept_intake(intake_id: int, data: dict = Body(default={}), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    i = get_or_404(db, PmoIntake, intake_id)
+    if i.status != "New":
+        raise HTTPException(400, f"Intake already {i.status}")
+    i.status, i.accepted_at = "Accepted", datetime.utcnow()
+    i.pm_id = data.get("pm_id") or user.id
+    if data.get("notes"):
+        i.notes = (i.notes or "") + "\n" + data["notes"]
+    proj = db.get(Project, i.project_id)
+    proj.pm_id = i.pm_id
+    events.emit(db, "intake.accepted", {"intake_id": i.id, "project_id": proj.id, "pm_id": i.pm_id})
+    audit(db, user, "accept", "PmoIntake", i.id)
+    db.commit()
+    return i.to_dict()
+
+
+@router.post("/pmo/intakes/{intake_id}/reject")
+def reject_intake(intake_id: int, data: dict = Body(default={}), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    i = get_or_404(db, PmoIntake, intake_id)
+    i.status, i.notes = "Rejected", (i.notes or "") + f"\nRejected: {data.get('reason', '')}"
+    audit(db, user, "reject", "PmoIntake", i.id)
+    db.commit()
+    return i.to_dict()
+
+
+# ================================================================ projects
+PROJECT_FIELDS = ["name", "pm_id", "status", "currency", "entity_code", "start_date", "end_date"]
+
+
+@router.get("/projects")
+def projects(db: Session = Depends(get_db), user=Depends(current_user)):
+    names = _names(db)
+    out = []
+    for p in db.query(Project).order_by(Project.id.desc()):
+        sows = db.query(Sow).filter(Sow.project_id == p.id).all()
+        out.append({**p.to_dict(), "account": p.account.name, "pm": names.get(p.pm_id), "sow_count": len(sows),
+                    "contract_value": r2(sum(s.value for s in sows if s.status == "Signed"))})
+    return out
+
+
+@router.post("/projects")
+def create_project(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    """Manual project (e.g. internal or migrated work without a CRM deal)."""
+    if not data.get("name") or not data.get("account_id"):
+        raise HTTPException(422, "name and account_id are required")
+    p = Project(code="TMP", account_id=data["account_id"], **coerce(Project, data, PROJECT_FIELDS))
+    db.add(p)
+    db.flush()
+    p.code = f"P360-{datetime.utcnow():%Y}-{p.id:04d}"
+    db.commit()
+    return p.to_dict()
+
+
+@router.get("/projects/{project_id}")
+def project(project_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    p = get_or_404(db, Project, project_id)
+    names = _names(db)
+    sows = db.query(Sow).filter(Sow.project_id == p.id).order_by(Sow.id).all()
+    return {**p.to_dict(), "account": p.account.name, "pm": names.get(p.pm_id),
+            "sows": [sow_dict(db, s, brief=True) for s in sows],
+            "invoices": [i.to_dict() for i in db.query(Invoice).filter(Invoice.project_id == p.id).order_by(Invoice.id.desc())]}
+
+
+@router.put("/projects/{project_id}")
+def update_project(project_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    p = apply(get_or_404(db, Project, project_id), data, PROJECT_FIELDS)
+    audit(db, user, "update", "Project", p.id)
+    db.commit()
+    return p.to_dict()
+
+
+# ================================================================ SOW templates
+TEMPLATE_FIELDS = ["name", "account_id", "billing_model", "description", "sections", "active"]
+
+
+@router.get("/sow-templates")
+def templates(db: Session = Depends(get_db), user=Depends(current_user)):
+    accs = {a.id: a.name for a in db.query(Account)}
+    return [{**t.to_dict(), "account": accs.get(t.account_id)} for t in db.query(SowTemplate).order_by(SowTemplate.name)]
+
+
+@router.get("/sow-templates/merge-fields")
+def merge_fields():
+    return sow_service.MERGE_FIELDS
+
+
+@router.get("/sow-templates/{tid}")
+def template(tid: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    return get_or_404(db, SowTemplate, tid).to_dict()
+
+
+@router.post("/sow-templates")
+def create_template(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    if not data.get("name"):
+        raise HTTPException(422, "name is required")
+    t = SowTemplate(**coerce(SowTemplate, data, TEMPLATE_FIELDS))
+    db.add(t)
+    db.flush()
+    audit(db, user, "create", "SowTemplate", t.id)
+    db.commit()
+    return t.to_dict()
+
+
+@router.put("/sow-templates/{tid}")
+def update_template(tid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    t = apply(get_or_404(db, SowTemplate, tid), data, TEMPLATE_FIELDS)
+    audit(db, user, "update", "SowTemplate", t.id)
+    db.commit()
+    return t.to_dict()
+
+
+@router.post("/sow-templates/{tid}/clone")
+def clone_template(tid: int, db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    t = get_or_404(db, SowTemplate, tid)
+    c = SowTemplate(name=f"{t.name} (copy)", account_id=t.account_id, billing_model=t.billing_model,
+                    description=t.description, sections=[dict(s) for s in t.sections])
+    db.add(c)
+    db.commit()
+    return c.to_dict()
+
+
+# ================================================================ SOWs
+SOW_EDIT_FIELDS = ["title", "value", "start_date", "end_date", "billing_model", "sections", "fieldglass_sow_id", "entity_code", "currency"]
+
+
+def sow_dict(db: Session, s: Sow, brief: bool = False) -> dict:
+    p = db.get(Project, s.project_id)
+    d = s.to_dict()
+    d["project_code"], d["project_name"] = p.code, p.name
+    d["account"] = p.account.name
+    d["account_id"] = p.account_id
+    parent = db.get(Sow, s.parent_sow_id) if s.parent_sow_id else None
+    d["parent_number"] = parent.number if parent else None
+    pos = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s.id).all()
+    d["po_status"] = pos[-1].status if pos else None
+    d["po_number"] = next((x.po_number for x in pos if x.po_number), None)
+    if brief:
+        d.pop("sections", None)
+        d.pop("history", None)
+        return d
+    d["milestones"] = [m.to_dict() for m in db.query(Milestone).filter(Milestone.sow_id == s.id).order_by(Milestone.due_date)]
+    d["forecast_lines"] = [f.to_dict() for f in db.query(ForecastLine).filter(ForecastLine.sow_id == s.id).order_by(ForecastLine.id)]
+    d["forecast"] = sow_service.forecast_summary(db, s)
+    d["purchase_orders"] = [po_dict(db, x) for x in pos]
+    d["invoices"] = [i.to_dict() for i in db.query(Invoice).filter(Invoice.sow_id == s.id).order_by(Invoice.id.desc())]
+    d["extensions"] = [{"id": e.id, "number": e.number, "status": e.status} for e in db.query(Sow).filter(Sow.parent_sow_id == s.id)]
+    d["allowed_transitions"] = sow_service.TRANSITIONS.get(s.status, [])
+    return d
+
+
+@router.get("/sows")
+def sows(status: str | None = None, db: Session = Depends(get_db), user=Depends(current_user)):
+    q = db.query(Sow)
+    if status:
+        q = q.filter(Sow.status == status)
+    return [sow_dict(db, s, brief=True) for s in q.order_by(Sow.id.desc())]
+
+
+@router.get("/sows/{sow_id}")
+def sow(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    return sow_dict(db, get_or_404(db, Sow, sow_id))
+
+
+@router.post("/sows")
+def create_sow(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    """Create a SOW from a template (new) or from a parent SOW (extension)."""
+    project = get_or_404(db, Project, int(data.get("project_id") or 0))
+    template = get_or_404(db, SowTemplate, int(data["template_id"])) if data.get("template_id") else None
+    parent = get_or_404(db, Sow, int(data["parent_sow_id"])) if data.get("parent_sow_id") else None
+    vals = coerce(Sow, data, ["start_date", "end_date"])
+    s = sow_service.create_sow(db, project, template, data.get("title") or project.name, float(data.get("value") or 0),
+                               vals.get("start_date"), vals.get("end_date"), parent, data.get("billing_model"), user)
+    audit(db, user, "create", "Sow", s.id)
+    db.commit()
+    return sow_dict(db, s)
+
+
+@router.put("/sows/{sow_id}")
+def update_sow(sow_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    s = get_or_404(db, Sow, sow_id)
+    if s.status == "Signed" and set(data) - {"fieldglass_sow_id"}:  # BR-03
+        raise HTTPException(400, "Signed SOWs are locked. Create an extension SOW for changes.")
+    if s.status not in ("Draft", "Signed") and set(data) - {"fieldglass_sow_id"}:
+        raise HTTPException(400, f"SOW is {s.status}; send it back to Draft to edit")
+    apply(s, data, SOW_EDIT_FIELDS)
+    audit(db, user, "update", "Sow", s.id)
+    db.commit()
+    return sow_dict(db, s)
+
+
+@router.post("/sows/{sow_id}/transition")
+def sow_transition(sow_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO_FIN))):
+    s = sow_service.transition(db, get_or_404(db, Sow, sow_id), data.get("to"), user, data.get("comment"), data.get("fieldglass_sow_id"))
+    audit(db, user, "transition", "Sow", s.id, {"to": s.status})
+    db.commit()
+    return sow_dict(db, s)
+
+
+@router.get("/sows/{sow_id}/document")
+def sow_document(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    """Printable HTML of the SOW (browser 'Save as PDF')."""
+    from fastapi.responses import HTMLResponse
+    import html
+    s = get_or_404(db, Sow, sow_id)
+    d = sow_dict(db, s)
+    ms = "".join(f"<tr><td>{html.escape(m['name'])}</td><td>{m['due_date'] or ''}</td><td style='text-align:right'>{m['amount']:,.2f}</td></tr>" for m in d["milestones"])
+    rc = "".join(f"<tr><td>{html.escape(f['role'])}</td><td>{f['location']}</td><td style='text-align:right'>{f['bill_rate_day']:,.2f}</td>"
+                 f"<td style='text-align:right'>{sum(float(v or 0) for v in (f['mandays'] or {}).values()):g}</td></tr>" for f in d["forecast_lines"])
+    secs = "".join(f"<h2>{i}. {html.escape(x['title'])}</h2><div>{html.escape(x.get('body') or '').replace(chr(10), '<br>')}</div>"
+                   for i, x in enumerate(s.sections or [], 1))
+    body = f"""<!doctype html><html><head><meta charset=utf-8><title>{s.number}</title><style>
+body{{font-family:Georgia,serif;max-width:800px;margin:40px auto;color:#222;line-height:1.5}} h1{{font-size:22px}} h2{{font-size:16px;margin-top:24px}}
+table{{border-collapse:collapse;width:100%;margin:8px 0}} td,th{{border:1px solid #ccc;padding:6px;font-size:13px}} .meta td{{border:none;padding:2px 8px 2px 0}}</style></head><body>
+<h1>Statement of Work — {html.escape(s.title)}</h1><table class=meta><tr><td><b>SOW number</b></td><td>{s.number} (v{s.version})</td></tr>
+<tr><td><b>Client</b></td><td>{html.escape(d['account'])}</td></tr><tr><td><b>Project</b></td><td>{d['project_code']} · {html.escape(d['project_name'])}</td></tr>
+<tr><td><b>Term</b></td><td>{s.start_date or 'TBC'} to {s.end_date or 'TBC'}</td></tr><tr><td><b>Commercials</b></td><td>{s.billing_model} · {s.currency} {s.value:,.2f}</td></tr>
+<tr><td><b>Status</b></td><td>{s.status}</td></tr></table>{secs}
+{'<h2>Milestones</h2><table><tr><th>Milestone</th><th>Due</th><th>Amount</th></tr>' + ms + '</table>' if ms else ''}
+{'<h2>Rate card</h2><table><tr><th>Role</th><th>Location</th><th>Day rate</th><th>Mandays</th></tr>' + rc + '</table>' if rc else ''}
+</body></html>"""
+    return HTMLResponse(body)
+
+
+# ================================================================ milestones
+MS_FIELDS = ["name", "amount", "due_date"]
+
+
+@router.post("/sows/{sow_id}/milestones")
+def add_milestone(sow_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    get_or_404(db, Sow, sow_id)
+    m = Milestone(sow_id=sow_id, **coerce(Milestone, data, MS_FIELDS))
+    db.add(m)
+    db.commit()
+    return m.to_dict()
+
+
+@router.put("/milestones/{mid}")
+def update_milestone(mid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    m = get_or_404(db, Milestone, mid)
+    if m.status == "Invoiced":
+        raise HTTPException(400, "Invoiced milestones cannot be edited")
+    apply(m, data, MS_FIELDS)
+    db.commit()
+    return m.to_dict()
+
+
+@router.delete("/milestones/{mid}")
+def delete_milestone(mid: int, db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    m = get_or_404(db, Milestone, mid)
+    if m.status == "Invoiced":
+        raise HTTPException(400, "Invoiced milestones cannot be deleted")
+    db.delete(m)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/milestones/{mid}/complete")
+def complete_milestone(mid: int, data: dict = Body(default={}), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    m = get_or_404(db, Milestone, mid)
+    if m.status != "Planned":
+        raise HTTPException(400, f"Milestone is {m.status}")
+    m.status, m.completed_on = "Completed", date.today()
+    events.emit(db, "milestone.completed", {"milestone_id": m.id, "sow_id": m.sow_id, "amount": m.amount})
+    db.commit()
+    return m.to_dict()
+
+
+# ================================================================ forecast (resource loading with cost)
+FL_FIELDS = ["role", "employee_id", "team", "location", "bill_rate_day", "cost_rate_day", "mandays"]
+
+
+@router.post("/sows/{sow_id}/forecast")
+def add_forecast_line(sow_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    s = get_or_404(db, Sow, sow_id)
+    if s.status == "Signed":
+        raise HTTPException(400, "Signed SOW forecast is locked; use an extension SOW")
+    if not data.get("role"):
+        raise HTTPException(422, "role is required")
+    f = ForecastLine(sow_id=sow_id, **coerce(ForecastLine, data, FL_FIELDS))
+    db.add(f)
+    db.commit()
+    return f.to_dict()
+
+
+@router.put("/forecast/{fid}")
+def update_forecast_line(fid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    f = get_or_404(db, ForecastLine, fid)
+    s = db.get(Sow, f.sow_id)
+    allowed = FL_FIELDS if s.status != "Signed" else ["employee_id", "team"]
+    apply(f, data, allowed)
+    db.commit()
+    return f.to_dict()
+
+
+@router.delete("/forecast/{fid}")
+def delete_forecast_line(fid: int, db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    f = get_or_404(db, ForecastLine, fid)
+    if db.get(Sow, f.sow_id).status == "Signed":
+        raise HTTPException(400, "Signed SOW forecast is locked")
+    db.delete(f)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/sows/{sow_id}/forecast")
+def forecast(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    return sow_service.forecast_summary(db, get_or_404(db, Sow, sow_id))
+
+
+# ================================================================ purchase orders
+PO_FIELDS = ["po_number", "amount", "currency", "client_contact", "valid_to", "next_follow_up", "notes", "status"]
+
+
+def po_dict(db: Session, po: PurchaseOrder) -> dict:
+    s = db.get(Sow, po.sow_id)
+    p = db.get(Project, s.project_id)
+    consumed = po_consumed(db, po)
+    d = po.to_dict()
+    d.update(sow_number=s.number, sow_title=s.title, project_code=p.code, account=p.account.name,
+             consumed=r2(consumed), remaining=r2(po.amount - consumed),
+             overdue_follow_up=bool(po.next_follow_up and po.next_follow_up < date.today() and po.status in ("Requested", "Awaiting Client Approval")),
+             days_waiting=(date.today() - po.requested_on).days if po.requested_on and po.status != "Received" else None)
+    return d
+
+
+@router.get("/purchase-orders")
+def pos(db: Session = Depends(get_db), user=Depends(current_user)):
+    return [po_dict(db, p) for p in db.query(PurchaseOrder).order_by(PurchaseOrder.id.desc())]
+
+
+@router.get("/purchase-orders/{po_id}")
+def po(po_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    p = get_or_404(db, PurchaseOrder, po_id)
+    names = _names(db)
+    return {**po_dict(db, p), "chases": [{**c.to_dict(), "user": names.get(c.user_id)} for c in
+                                         db.query(PoChase).filter(PoChase.po_id == p.id).order_by(PoChase.id.desc())]}
+
+
+@router.post("/purchase-orders")
+def create_po(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO_FIN))):
+    s = get_or_404(db, Sow, int(data.get("sow_id") or 0))
+    p = PurchaseOrder(sow_id=s.id, requested_on=date.today(), currency=s.currency, **coerce(PurchaseOrder, data, PO_FIELDS))
+    p.amount = p.amount or s.value
+    db.add(p)
+    db.flush()
+    events.emit(db, "po.requested", {"po_id": p.id, "sow_id": s.id})
+    db.commit()
+    return po_dict(db, p)
+
+
+@router.put("/purchase-orders/{po_id}")
+def update_po(po_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO_FIN))):
+    p = apply(get_or_404(db, PurchaseOrder, po_id), data, [f for f in PO_FIELDS if f != "status"])
+    db.commit()
+    return po_dict(db, p)
+
+
+@router.post("/purchase-orders/{po_id}/chase")
+def chase_po(po_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO_FIN))):
+    p = get_or_404(db, PurchaseOrder, po_id)
+    if p.status not in ("Requested", "Awaiting Client Approval"):
+        raise HTTPException(400, f"PO is {p.status}; nothing to chase")
+    c = PoChase(po_id=p.id, user_id=user.id, **coerce(PoChase, data, ["channel", "contact", "notes", "next_follow_up"]))
+    db.add(c)
+    p.status = "Awaiting Client Approval"
+    p.next_follow_up = c.next_follow_up or p.next_follow_up
+    events.emit(db, "po.chased", {"po_id": p.id, "next_follow_up": str(p.next_follow_up)})
+    db.commit()
+    return po(po_id, db, user)
+
+
+@router.post("/purchase-orders/{po_id}/receive")
+def receive_po(po_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO_FIN))):
+    p = get_or_404(db, PurchaseOrder, po_id)
+    if not data.get("po_number"):
+        raise HTTPException(422, "Client PO number (e.g. SAP Ariba PO) is required")
+    apply(p, data, ["po_number", "amount", "valid_to", "received_on"])
+    p.status = "Received"
+    p.received_on = p.received_on or date.today()
+    p.next_follow_up = None
+    s = db.get(Sow, p.sow_id)
+    proj = db.get(Project, s.project_id)
+    if proj.status == "Initiated":
+        proj.status = "Active"
+    events.emit(db, "po.received", {"po_id": p.id, "po_number": p.po_number, "sow_id": s.id, "amount": p.amount})
+    audit(db, user, "receive", "PurchaseOrder", p.id)
+    db.commit()
+    return po_dict(db, p)
+
+
+@router.post("/purchase-orders/{po_id}/status")
+def po_status(po_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO_FIN))):
+    p = get_or_404(db, PurchaseOrder, po_id)
+    if data.get("status") not in ("Rejected", "Closed", "Requested"):
+        raise HTTPException(400, "Use /receive to mark received; status can be Rejected, Closed or Requested")
+    p.status = data["status"]
+    db.commit()
+    return po_dict(db, p)

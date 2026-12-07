@@ -1,0 +1,212 @@
+"""Demo data for Project 360. Runs through the real services so handoffs, events and checks behave as in production.
+Names of people are fictional. Default password for all demo users: Project360!"""
+from datetime import date
+
+from sqlalchemy.orm import Session
+
+from .models import (Account, Contact, Deal, Employee, Entity, FxRate, Holiday, JobCodeMap, Leave, Milestone, PmoIntake,
+                     Project, PurchaseOrder, RateCard, RosterEntry, Sow, SowTemplate, Timesheet, User)
+from .security import hash_password
+
+PASSWORD = "Project360!"
+
+STANDARD_SECTIONS = [
+    {"title": "Parties", "body": "This Statement of Work ({{sow_number}}) is entered into between {{entity_name}} (\"Supplier\") and {{client_name}} (\"Client\") on {{today}}."},
+    {"title": "Background and Objectives", "body": "{{client_name}} has engaged the Supplier to deliver {{sow_title}} under project {{project_code}}."},
+    {"title": "Scope of Services", "body": "In scope:\n- \n- \nOut of scope:\n- "},
+    {"title": "Deliverables", "body": "1. \n2. "},
+    {"title": "Term", "body": "The services commence on {{start_date}} and end on {{end_date}} unless extended by a further SOW."},
+    {"title": "Commercials", "body": "Billing model: {{billing_model}}. Total value: {{currency}} {{deal_value}}. Invoices are raised as per the milestones or monthly in arrears against approved timesheets. A valid Purchase Order is required before invoicing."},
+    {"title": "Resourcing", "body": "Roles, day rates and estimated mandays are listed in the rate card annex."},
+    {"title": "Assumptions and Dependencies", "body": "- Client provides access to environments within 5 working days.\n- "},
+    {"title": "Governance", "body": "Supplier Account Head: {{account_head}}. Client sponsor: {{client_requester}}."},
+    {"title": "Acceptance", "body": "Signed for and on behalf of {{entity_name}} and {{client_name}}."},
+]
+
+VF_SECTIONS = [
+    {"title": "1. SOW Details", "body": "SOW reference: {{sow_number}} {{parent_sow_number}}\nClient requester: {{client_requester}}\nSupplier: {{entity_name}}"},
+    {"title": "2. Services Description", "body": "{{sow_title}}. Services delivered as Time & Material against the agreed role rates."},
+    {"title": "3. Service Period", "body": "{{start_date}} to {{end_date}}"},
+    {"title": "4. Charges", "body": "Estimated value {{currency}} {{deal_value}}. Charges = actual mandays x role day rate, submitted monthly as a milestone in SAP Fieldglass for GRN approval and invoiced in SAP Ariba against the PO."},
+    {"title": "5. Key Personnel", "body": "Listed in the attached rate card."},
+    {"title": "6. Client Terms", "body": "This SOW is governed by the Master Services Agreement between the parties."},
+]
+
+
+def seed(db: Session):
+    if db.query(User).first():
+        return
+    pw = hash_password(PASSWORD)
+    users = {k: User(email=f"{k}@sandhata.com", name=n, role=r, title=t, password_hash=pw) for k, n, r, t in [
+        ("admin", "System Admin", "admin", "Administrator"),
+        ("cfo", "Chief Financial Officer", "management", "CFO"),
+        ("accounthead", "Ravi Shankar", "sales", "Account Head"),
+        ("sales", "Emma Collins", "sales", "Sales Director"),
+        ("sowlead", "Priya Nair", "pmo", "SOW Lead"),
+        ("pmolead", "Anil Kumar", "pmo", "PMO Lead"),
+        ("pmohead", "Meera Iyer", "pmo", "PMO Head"),
+        ("finance", "James Walker", "finance", "Finance Manager"),
+    ]}
+    db.add_all(users.values())
+    db.add_all([
+        Entity(code="UK", name="Sandhata Technologies (UK)", currency="GBP", tax_name="VAT", tax_rate=20, invoice_prefix="SUK"),
+        Entity(code="US", name="Sandhata Technologies (USA)", currency="USD", tax_name="Sales Tax", tax_rate=0, invoice_prefix="SUS"),
+        Entity(code="IN", name="Sandhata Technologies (India)", currency="INR", tax_name="GST", tax_rate=18, invoice_prefix="SIN"),
+        Entity(code="AE", name="Sandhata Technologies (UAE)", currency="AED", tax_name="VAT", tax_rate=5, invoice_prefix="SAE"),
+    ])
+    db.add_all([FxRate(currency=c, rate_to_reporting=r) for c, r in
+                [("GBP", 1), ("USD", 0.79), ("EUR", 0.85), ("INR", 0.0094), ("AED", 0.215)]])
+    db.add_all([RateCard(role=r, location=l, currency="GBP", bill_rate_day=b, cost_rate_day=c) for r, l, b, c in [
+        ("Solution Architect", "Onshore", 950, 620), ("Delivery Manager", "Offshore", 450, 190),
+        ("Tech Lead", "Offshore", 400, 150), ("Senior Integration Engineer", "Offshore", 330, 115),
+        ("Integration Engineer", "Offshore", 260, 85), ("QA Automation Engineer", "Offshore", 230, 78),
+        ("DevOps Engineer", "Offshore", 300, 105)]])
+    db.add_all([Holiday(location=l, day=d, name=n) for l, d, n in [
+        ("India", date(2026, 10, 2), "Gandhi Jayanti"), ("India", date(2026, 10, 20), "Dussehra"),
+        ("India", date(2026, 11, 9), "Diwali"), ("India", date(2026, 12, 25), "Christmas"),
+        ("UK", date(2026, 12, 25), "Christmas Day"), ("UK", date(2026, 12, 28), "Boxing Day (substitute)")]])
+    db.flush()
+    admin, head, sales, pmohead = users["admin"], users["accounthead"], users["sales"], users["pmohead"]
+
+    vf = Account(name="Vodafone UK", industry="Telecoms", country="United Kingdom", website="https://www.vodafone.co.uk",
+                 account_head_id=head.id, entity_code="UK", procurement_system="SAP Fieldglass (SOW, GRN) + SAP Ariba (PO, invoice)")
+    nb = Account(name="Northbridge Bank", industry="Banking", country="United Kingdom", account_head_id=sales.id, entity_code="UK",
+                 procurement_system="Coupa")
+    he = Account(name="Helios Energy", industry="Energy", country="United Arab Emirates", account_head_id=sales.id, entity_code="AE")
+    ai = Account(name="Arcadia Insurance", industry="Insurance", country="United States", account_head_id=head.id, entity_code="US")
+    db.add_all([vf, nb, he, ai])
+    db.flush()
+    db.add_all([Contact(account_id=vf.id, name="Client Account Manager", email="am@client.example", title="Account Manager"),
+                Contact(account_id=vf.id, name="Procurement Desk", email="procurement@client.example", title="Procurement"),
+                Contact(account_id=nb.id, name="Head of Integration", email="integration@northbridge.example", title="Head of Integration")])
+
+    db.add_all([
+        SowTemplate(name="Sandhata Standard SOW", billing_model="Time & Material", sections=STANDARD_SECTIONS,
+                    description="Default Sandhata template for T&M engagements"),
+        SowTemplate(name="Sandhata Fixed Price / Milestone SOW", billing_model="Milestone",
+                    sections=STANDARD_SECTIONS[:5] + [{"title": "Milestones and Payment", "body": "Payments are due on acceptance of each milestone listed in the annex. Total fixed price {{currency}} {{deal_value}}."}] + STANDARD_SECTIONS[7:],
+                    description="Fixed price with milestone-based invoicing"),
+        SowTemplate(name="Vodafone client template", account_id=vf.id, billing_model="Time & Material", sections=VF_SECTIONS,
+                    description="Client-mandated structure for Vodafone SOWs and extensions (uploaded to SAP Fieldglass)"),
+    ])
+    emps = [Employee(emp_code=c, name=n, designation=d, location=l, cost_rate_day=cr, cost_currency="GBP", email=f"{c.lower()}@sandhata.com")
+            for c, n, d, l, cr in [
+                ("SAN1001", "Karthik Reddy", "Tech Lead", "India", 150), ("SAN1002", "Divya Menon", "Senior Integration Engineer", "India", 115),
+                ("SAN1003", "Rahul Verma", "Integration Engineer", "India", 85), ("SAN1004", "Sneha Patil", "QA Automation Engineer", "India", 78),
+                ("SAN1005", "Arjun Das", "DevOps Engineer", "India", 105), ("SAN2001", "Oliver Brown", "Solution Architect", "UK", 620),
+                ("SAN1006", "Lakshmi Rao", "Senior Integration Engineer", "India", 115), ("SAN1007", "Vikram Singh", "Integration Engineer", "India", 85)]]
+    db.add_all(emps)
+    db.flush()
+    E = {e.emp_code: e for e in emps}
+
+    from .services import crm_service, invoice_service, recon_service, sow_service
+    from .integrations import zoho
+
+    def deal(acc, name, stage, amount, cur="GBP", owner=head, req=None, dtype="New", close=date(2026, 9, 15)):
+        d = Deal(name=name, account_id=acc.id, amount=amount, currency=cur, owner_id=owner.id, account_head_id=acc.account_head_id,
+                 client_requester=req, deal_type=dtype, expected_close=close, stage="Qualification", probability=10)
+        db.add(d)
+        db.flush()
+        if stage != "Qualification":
+            crm_service.change_stage(db, d, stage, owner)
+        return d
+
+    # --- open pipeline
+    deal(ai, "Gen AI assurance framework", "Proposal", 240000, "USD", head, close=date(2027, 1, 31))
+    deal(ai, "Claims platform test automation", "Needs Analysis", 180000, "USD", head, close=date(2027, 3, 15))
+    deal(nb, "IAM cloud migration wave 2", "Negotiation", 420000, "GBP", sales, close=date(2026, 12, 20))
+    deal(he, "Billing hyperautomation (RPA + OCR)", "Qualification", 900000, "AED", sales, close=date(2027, 2, 28))
+    deal(vf, "DevSecOps release pipeline uplift", "Closed-Lost", 150000, "GBP", head, close=date(2026, 8, 1))
+
+    # --- Vodafone: full lifecycle, T&M
+    d_vf = deal(vf, "API Integration Programme - Phase 2", "Closed-Won", 266000, "GBP", head, req="Client Account Manager",
+                close=date(2026, 8, 28))
+    intake = db.query(PmoIntake).filter(PmoIntake.deal_id == d_vf.id).one()
+    intake.status, intake.pm_id = "Accepted", users["sowlead"].id
+    p_vf = db.get(Project, intake.project_id)
+    p_vf.pm_id = users["sowlead"].id
+    tpl_vf = db.query(SowTemplate).filter(SowTemplate.account_id == vf.id).one()
+    s_vf = sow_service.create_sow(db, p_vf, tpl_vf, "API Integration Programme - Phase 2", 266000, date(2026, 9, 1),
+                                  date(2027, 3, 31), None, None, admin)
+    team = [("Tech Lead", "SAN1001", 400, 150, "Integration Core"), ("Senior Integration Engineer", "SAN1002", 330, 115, "Integration Core"),
+            ("Integration Engineer", "SAN1003", 260, 85, "Integration Core"), ("QA Automation Engineer", "SAN1004", 230, 78, "Test Automation"),
+            ("DevOps Engineer", "SAN1005", 300, 105, "Platform"), ("Solution Architect", "SAN2001", 950, 620, "Architecture")]
+    months = ["2026-09", "2026-10", "2026-11", "2026-12", "2027-01", "2027-02", "2027-03"]
+    for role, code, bill, cost, t in team:
+        days = {m: (8 if role == "Solution Architect" else 20) for m in months}
+        db.add(sow_service.ForecastLine(sow_id=s_vf.id, role=role, employee_id=E[code].id, team=t, location="Onshore" if code.startswith("SAN2") else "Offshore",
+                                        bill_rate_day=bill, cost_rate_day=cost, mandays=days))
+        db.add(RosterEntry(account_id=vf.id, employee_id=E[code].id, sow_id=s_vf.id, team=t, onboard_date=date(2026, 9, 1)))
+    db.add_all([JobCodeMap(job_code="VF-API-P2-DEV", sow_id=s_vf.id, team="Integration Core"),
+                JobCodeMap(job_code="VF-API-P2-QA", sow_id=s_vf.id, team="Test Automation")])
+    for to, c in [("In Review", None), ("Approved", "Commercials checked"), ("Sent to Client", "Uploaded by client to Fieldglass"), ("Signed", None)]:
+        sow_service.transition(db, s_vf, to, admin, c, "FG-SOW-884213" if to == "Signed" else None)
+    po_vf = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s_vf.id).one()
+    po_vf.status, po_vf.po_number, po_vf.received_on, po_vf.requested_on = "Received", "ARIBA-PO-4500981234", date(2026, 9, 12), date(2026, 9, 2)
+    po_vf.next_follow_up = None
+    p_vf.status = "Active"
+    db.add(Leave(employee_id=E["SAN1002"].id, day=date(2026, 11, 13), days=1))
+    db.add(Leave(employee_id=E["SAN1003"].id, day=date(2026, 10, 16), days=1))
+    db.flush()
+
+    # --- Northbridge: fixed price / milestones, PO still being chased
+    d_nb = deal(nb, "Integration platform modernisation", "Closed-Won", 300000, "GBP", sales, req="Head of Integration",
+                close=date(2026, 10, 10))
+    i_nb = db.query(PmoIntake).filter(PmoIntake.deal_id == d_nb.id).one()
+    i_nb.status, i_nb.pm_id = "Accepted", users["pmolead"].id
+    p_nb = db.get(Project, i_nb.project_id)
+    p_nb.pm_id = users["pmolead"].id
+    tpl_fp = db.query(SowTemplate).filter(SowTemplate.billing_model == "Milestone").one()
+    s_nb = sow_service.create_sow(db, p_nb, tpl_fp, "Integration platform modernisation", 300000, date(2026, 10, 15), date(2027, 4, 30), None, None, admin)
+    for n, a, dd in [("Discovery and target architecture", 60000, date(2026, 11, 30)), ("API gateway build", 120000, date(2027, 2, 15)),
+                     ("Migration and hypercare", 120000, date(2027, 4, 30))]:
+        db.add(Milestone(sow_id=s_nb.id, name=n, amount=a, due_date=dd))
+    for role, code, bill, cost in [("Senior Integration Engineer", "SAN1006", 330, 115), ("Integration Engineer", "SAN1007", 260, 85)]:
+        db.add(sow_service.ForecastLine(sow_id=s_nb.id, role=role, employee_id=E[code].id, team="Northbridge Core", bill_rate_day=bill,
+                                        cost_rate_day=cost, mandays={m: 20 for m in ["2026-11", "2026-12", "2027-01", "2027-02", "2027-03", "2027-04"]}))
+        db.add(RosterEntry(account_id=nb.id, employee_id=E[code].id, sow_id=s_nb.id, team="Northbridge Core", onboard_date=date(2026, 11, 2)))
+    db.add(JobCodeMap(job_code="NB-IPM-001", sow_id=s_nb.id, team="Northbridge Core"))
+    for to in ["In Review", "Approved", "Sent to Client", "Signed"]:
+        sow_service.transition(db, s_nb, to, admin, "Signed by client sponsor" if to == "Signed" else None)
+    po_nb = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s_nb.id).one()
+    po_nb.requested_on, po_nb.status, po_nb.next_follow_up = date(2026, 11, 3), "Awaiting Client Approval", date(2026, 12, 3)
+    from .models import PoChase
+    db.add_all([PoChase(po_id=po_nb.id, channel="Email", contact="Procurement", notes="Sent signed SOW and PO request", next_follow_up=date(2026, 11, 17), user_id=users["pmolead"].id),
+                PoChase(po_id=po_nb.id, channel="Call", contact="Head of Integration", notes="PO in client approval queue; chase procurement", next_follow_up=date(2026, 12, 3), user_id=users["pmolead"].id)])
+    ms1 = db.query(Milestone).filter(Milestone.sow_id == s_nb.id).order_by(Milestone.due_date).first()
+    ms1.status, ms1.completed_on = "Completed", date(2026, 11, 28)
+
+    # --- Helios: just closed, waiting in the PMO inbox
+    deal(he, "Hyperautomation of vendor payments", "Closed-Won", 650000, "AED", sales, req="Finance Transformation Lead", close=date(2026, 12, 2))
+    db.flush()
+
+    # --- Vodafone extension SOW in draft
+    s_ext = sow_service.create_sow(db, p_vf, tpl_vf, "API Integration Programme - Phase 2 extension (Apr-Jun 2027)", 91200,
+                                   date(2027, 4, 1), date(2027, 6, 30), s_vf, None, admin)
+    for fl in db.query(sow_service.ForecastLine).filter(sow_service.ForecastLine.sow_id == s_ext.id):
+        fl.mandays = {m: 20 for m in ["2027-04", "2027-05", "2027-06"]} if fl.role != "Solution Architect" else {}
+
+    # --- timesheets via the (mock) Zoho connector, then month-end reconciliations
+    db.flush()
+    for m in ["2026-09", "2026-10", "2026-11"]:
+        zoho.ingest_ctr(db, zoho._mock_ctr(db, m), "zoho_people")
+    # a line with a job code nobody has mapped yet, to show the exception
+    db.add(Timesheet(employee_id=E["SAN1005"].id, staff_name="Arjun Das", emp_code="SAN1005", work_date=date(2026, 11, 27), hours=4,
+                     job_code="VF-INFRA-SUPPORT", project_description="Vodafone infra support", approving_manager="Priya Nair",
+                     source="zoho_people", external_id="seed-unmapped-1"))
+    db.flush()
+    finance = users["finance"]
+    for m, paid in [("2026-09", True), ("2026-10", False)]:
+        rec = recon_service.build(db, vf.id, m)
+        for _ in range(3):
+            recon_service.review(db, rec, admin, "Reviewed")
+        inv = invoice_service.invoice_month(db, s_vf, m, finance)
+        invoice_service.transition(db, inv, "Milestone Submitted", finance, fieldglass_ref=f"FG-MS-{m.replace('-', '')}")
+        invoice_service.transition(db, inv, "GRN Approved", finance)
+        invoice_service.transition(db, inv, "Submitted", finance, ariba_ref=f"ARIBA-INV-{m.replace('-', '')}")
+        if paid:
+            invoice_service.transition(db, inv, "Paid", finance, paid_date=date(2026, 11, 5))
+    rec_nov = recon_service.build(db, vf.id, "2026-11")
+    recon_service.review(db, rec_nov, users["sowlead"], "Checked against roster; one unmapped job code to resolve")
+    recon_service.build(db, nb.id, "2026-11")
+    db.commit()

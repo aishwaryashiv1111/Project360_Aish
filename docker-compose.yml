@@ -1,0 +1,17 @@
+# Production-like run: docker compose up --build  ->  http://localhost:8000
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: p360, POSTGRES_PASSWORD: p360, POSTGRES_DB: project360 }
+    volumes: [p360-data:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U p360"], interval: 5s, retries: 10 }
+  app:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://p360:p360@db:5432/project360
+    depends_on:
+      db: { condition: service_healthy }
+volumes:
+  p360-data:

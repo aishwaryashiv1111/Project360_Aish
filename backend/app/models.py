@@ -1,0 +1,376 @@
+"""Project 360 data model. Works on PostgreSQL (production) and SQLite (tests)."""
+from datetime import date, datetime
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def now() -> datetime:
+    return datetime.utcnow()
+
+
+class Model(Base):
+    __abstract__ = True
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    def to_dict(self, *extra: str) -> dict:
+        out = {}
+        for c in self.__table__.columns:
+            v = getattr(self, c.name)
+            if c.name == "password_hash":
+                continue
+            out[c.name] = v.isoformat() if isinstance(v, (date, datetime)) else v
+        for name in extra:
+            out[name] = getattr(self, name)
+        return out
+
+
+# ---------------------------------------------------------------- admin / reference
+class User(Model):
+    __tablename__ = "users"
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(30))  # admin|sales|pmo|finance|management
+    title: Mapped[str | None] = mapped_column(String(100))  # e.g. SOW Lead, PMO Lead, PMO Head
+    password_hash: Mapped[str] = mapped_column(String(200))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Entity(Model):
+    __tablename__ = "entities"
+    code: Mapped[str] = mapped_column(String(10), unique=True)  # UK, US, IN, AE
+    name: Mapped[str] = mapped_column(String(200))
+    currency: Mapped[str] = mapped_column(String(3))
+    tax_name: Mapped[str] = mapped_column(String(20))
+    tax_rate: Mapped[float] = mapped_column(Float, default=0)
+    invoice_prefix: Mapped[str] = mapped_column(String(20))
+    next_invoice_no: Mapped[int] = mapped_column(Integer, default=1)
+    payment_terms_days: Mapped[int] = mapped_column(Integer, default=30)
+
+
+class FxRate(Model):
+    __tablename__ = "fx_rates"
+    currency: Mapped[str] = mapped_column(String(3), unique=True)
+    rate_to_reporting: Mapped[float] = mapped_column(Float)  # 1 unit of currency = x reporting currency
+
+
+class RateCard(Model):
+    __tablename__ = "rate_cards"
+    role: Mapped[str] = mapped_column(String(100))
+    location: Mapped[str] = mapped_column(String(20))  # Onshore | Offshore
+    currency: Mapped[str] = mapped_column(String(3))
+    bill_rate_day: Mapped[float] = mapped_column(Float)
+    cost_rate_day: Mapped[float] = mapped_column(Float)
+
+
+class Holiday(Model):
+    __tablename__ = "holidays"
+    location: Mapped[str] = mapped_column(String(50))  # India, UK, ...
+    day: Mapped[date] = mapped_column(Date)
+    name: Mapped[str] = mapped_column(String(100))
+
+
+# ---------------------------------------------------------------- CRM
+class Account(Model):
+    __tablename__ = "accounts"
+    name: Mapped[str] = mapped_column(String(200), index=True)
+    industry: Mapped[str | None] = mapped_column(String(100))
+    country: Mapped[str | None] = mapped_column(String(100))
+    website: Mapped[str | None] = mapped_column(String(200))
+    account_head_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    entity_code: Mapped[str] = mapped_column(String(10), default="UK")
+    procurement_system: Mapped[str | None] = mapped_column(String(100))  # e.g. SAP Fieldglass + Ariba
+    zoho_id: Mapped[str | None] = mapped_column(String(50))
+    contacts = relationship("Contact", back_populates="account", cascade="all, delete-orphan")
+
+
+class Contact(Model):
+    __tablename__ = "contacts"
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(200))
+    phone: Mapped[str | None] = mapped_column(String(50))
+    title: Mapped[str | None] = mapped_column(String(100))
+    account = relationship("Account", back_populates="contacts")
+
+
+DEAL_STAGES = ["Qualification", "Needs Analysis", "Proposal", "Negotiation", "Closed-Won", "Closed-Lost"]
+STAGE_PROBABILITY = {"Qualification": 10, "Needs Analysis": 25, "Proposal": 50, "Negotiation": 75, "Closed-Won": 100, "Closed-Lost": 0}
+
+
+class Deal(Model):
+    __tablename__ = "deals"
+    name: Mapped[str] = mapped_column(String(200))
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    stage: Mapped[str] = mapped_column(String(30), default="Qualification")
+    deal_type: Mapped[str] = mapped_column(String(20), default="New")  # New | Extension
+    amount: Mapped[float] = mapped_column(Float, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="GBP")
+    probability: Mapped[int] = mapped_column(Integer, default=10)
+    expected_close: Mapped[date | None] = mapped_column(Date)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    account_head_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    client_requester: Mapped[str | None] = mapped_column(String(200))  # client account manager raising the SOW
+    description: Mapped[str | None] = mapped_column(Text)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    zoho_id: Mapped[str | None] = mapped_column(String(50))
+    account = relationship("Account")
+
+
+class Activity(Model):
+    __tablename__ = "activities"
+    deal_id: Mapped[int] = mapped_column(ForeignKey("deals.id"))
+    kind: Mapped[str] = mapped_column(String(30), default="Note")  # Note|Call|Meeting|Email|System
+    note: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+# ---------------------------------------------------------------- PMO
+class PmoIntake(Model):
+    __tablename__ = "pmo_intakes"
+    deal_id: Mapped[int] = mapped_column(ForeignKey("deals.id"), unique=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
+    status: Mapped[str] = mapped_column(String(20), default="New")  # New|Accepted|Rejected
+    pm_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Project(Model):
+    __tablename__ = "projects"
+    code: Mapped[str] = mapped_column(String(30), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    deal_id: Mapped[int | None] = mapped_column(ForeignKey("deals.id"))
+    pm_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(20), default="Initiated")  # Initiated|Active|On Hold|Closed
+    currency: Mapped[str] = mapped_column(String(3), default="GBP")
+    entity_code: Mapped[str] = mapped_column(String(10), default="UK")
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    account = relationship("Account")
+
+
+class SowTemplate(Model):
+    __tablename__ = "sow_templates"
+    name: Mapped[str] = mapped_column(String(200))
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))  # set = client's own template
+    billing_model: Mapped[str] = mapped_column(String(30), default="Time & Material")
+    description: Mapped[str | None] = mapped_column(Text)
+    sections: Mapped[list] = mapped_column(JSON, default=list)  # [{title, body}] with {{merge_fields}}
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+SOW_FLOW = ["Draft", "In Review", "Approved", "Sent to Client", "Signed"]
+
+
+class Sow(Model):
+    __tablename__ = "sows"
+    number: Mapped[str] = mapped_column(String(40), unique=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("sow_templates.id"))
+    parent_sow_id: Mapped[int | None] = mapped_column(ForeignKey("sows.id"))
+    sow_type: Mapped[str] = mapped_column(String(20), default="New")  # New|Extension
+    title: Mapped[str] = mapped_column(String(300))
+    billing_model: Mapped[str] = mapped_column(String(30), default="Time & Material")
+    currency: Mapped[str] = mapped_column(String(3), default="GBP")
+    entity_code: Mapped[str] = mapped_column(String(10), default="UK")
+    value: Mapped[float] = mapped_column(Float, default=0)
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(30), default="Draft")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    sections: Mapped[list] = mapped_column(JSON, default=list)
+    fieldglass_sow_id: Mapped[str | None] = mapped_column(String(60))
+    history: Mapped[list] = mapped_column(JSON, default=list)  # [{at, by, from, to, comment}]
+    project = relationship("Project")
+
+
+class Milestone(Model):
+    __tablename__ = "milestones"
+    sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    amount: Mapped[float] = mapped_column(Float, default=0)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="Planned")  # Planned|Completed|Invoiced
+    completed_on: Mapped[date | None] = mapped_column(Date)
+
+
+class ForecastLine(Model):
+    """One row of the old per-SOW forecast Excel: a role/person with day rates and mandays per month."""
+    __tablename__ = "forecast_lines"
+    sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
+    role: Mapped[str] = mapped_column(String(100))
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"))
+    team: Mapped[str | None] = mapped_column(String(100))
+    location: Mapped[str] = mapped_column(String(20), default="Offshore")
+    bill_rate_day: Mapped[float] = mapped_column(Float, default=0)
+    cost_rate_day: Mapped[float] = mapped_column(Float, default=0)
+    mandays: Mapped[dict] = mapped_column(JSON, default=dict)  # {"2026-12": 20, ...}
+
+
+PO_FLOW = ["Requested", "Awaiting Client Approval", "Received", "Rejected", "Closed"]
+
+
+class PurchaseOrder(Model):
+    __tablename__ = "purchase_orders"
+    sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
+    po_number: Mapped[str | None] = mapped_column(String(60))  # SAP Ariba PO number
+    status: Mapped[str] = mapped_column(String(40), default="Requested")
+    amount: Mapped[float] = mapped_column(Float, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="GBP")
+    client_contact: Mapped[str | None] = mapped_column(String(200))
+    requested_on: Mapped[date | None] = mapped_column(Date)
+    received_on: Mapped[date | None] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+    next_follow_up: Mapped[date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class PoChase(Model):
+    __tablename__ = "po_chases"
+    po_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id"))
+    channel: Mapped[str] = mapped_column(String(30), default="Email")
+    contact: Mapped[str | None] = mapped_column(String(200))
+    notes: Mapped[str | None] = mapped_column(Text)
+    next_follow_up: Mapped[date | None] = mapped_column(Date)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+# ---------------------------------------------------------------- people / timesheets
+class Employee(Model):
+    __tablename__ = "employees"
+    emp_code: Mapped[str] = mapped_column(String(30), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(200))
+    designation: Mapped[str | None] = mapped_column(String(100))
+    location: Mapped[str] = mapped_column(String(50), default="India")
+    cost_rate_day: Mapped[float] = mapped_column(Float, default=0)
+    cost_currency: Mapped[str] = mapped_column(String(3), default="GBP")
+    zoho_id: Mapped[str | None] = mapped_column(String(50))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class RosterEntry(Model):
+    """Replaces the client 'contact list' Excel: who is deployed on which account/SOW/team."""
+    __tablename__ = "roster_entries"
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
+    sow_id: Mapped[int | None] = mapped_column(ForeignKey("sows.id"))
+    team: Mapped[str | None] = mapped_column(String(100))
+    onboard_date: Mapped[date | None] = mapped_column(Date)
+    offboard_date: Mapped[date | None] = mapped_column(Date)
+
+
+class JobCodeMap(Model):
+    __tablename__ = "job_code_maps"
+    __table_args__ = (UniqueConstraint("job_code"),)
+    job_code: Mapped[str] = mapped_column(String(80))
+    sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
+    team: Mapped[str | None] = mapped_column(String(100))
+
+
+class Timesheet(Model):
+    """One line of the Consolidated Timesheet Report (CTR): one person, one day, one job code."""
+    __tablename__ = "timesheets"
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"))
+    staff_name: Mapped[str] = mapped_column(String(200))
+    emp_code: Mapped[str | None] = mapped_column(String(30))
+    work_date: Mapped[date] = mapped_column(Date, index=True)
+    hours: Mapped[float] = mapped_column(Float)
+    job_code: Mapped[str | None] = mapped_column(String(80))
+    project_description: Mapped[str | None] = mapped_column(String(300))
+    approving_manager: Mapped[str | None] = mapped_column(String(200))
+    approval_status: Mapped[str] = mapped_column(String(20), default="Approved")
+    sow_id: Mapped[int | None] = mapped_column(ForeignKey("sows.id"))
+    team: Mapped[str | None] = mapped_column(String(100))
+    source: Mapped[str] = mapped_column(String(30), default="zoho_people")
+    external_id: Mapped[str | None] = mapped_column(String(80), index=True)
+
+
+class Leave(Model):
+    __tablename__ = "leaves"
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
+    day: Mapped[date] = mapped_column(Date)
+    days: Mapped[float] = mapped_column(Float, default=1)
+    leave_type: Mapped[str] = mapped_column(String(50), default="Annual")
+
+
+RECON_FLOW = ["Draft", "SOW Lead Reviewed", "PMO Lead Reviewed", "Approved"]
+
+
+class Reconciliation(Model):
+    __tablename__ = "reconciliations"
+    __table_args__ = (UniqueConstraint("account_id", "month"),)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    month: Mapped[str] = mapped_column(String(7))  # YYYY-MM
+    status: Mapped[str] = mapped_column(String(30), default="Draft")
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    reviews: Mapped[list] = mapped_column(JSON, default=list)
+
+
+# ---------------------------------------------------------------- billing
+INVOICE_FLOW = ["Draft", "Milestone Submitted", "GRN Approved", "Submitted", "Paid"]
+
+
+class Invoice(Model):
+    __tablename__ = "invoices"
+    number: Mapped[str | None] = mapped_column(String(40), unique=True)
+    sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    po_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_orders.id"))
+    milestone_id: Mapped[int | None] = mapped_column(ForeignKey("milestones.id"))
+    reconciliation_id: Mapped[int | None] = mapped_column(ForeignKey("reconciliations.id"))
+    kind: Mapped[str] = mapped_column(String(20))  # Milestone | Monthly
+    period: Mapped[str | None] = mapped_column(String(7))
+    currency: Mapped[str] = mapped_column(String(3))
+    entity_code: Mapped[str] = mapped_column(String(10))
+    subtotal: Mapped[float] = mapped_column(Float, default=0)
+    tax_name: Mapped[str | None] = mapped_column(String(20))
+    tax_rate: Mapped[float] = mapped_column(Float, default=0)
+    tax: Mapped[float] = mapped_column(Float, default=0)
+    total: Mapped[float] = mapped_column(Float, default=0)
+    status: Mapped[str] = mapped_column(String(30), default="Draft")
+    lines: Mapped[list] = mapped_column(JSON, default=list)
+    fieldglass_ref: Mapped[str | None] = mapped_column(String(60))
+    ariba_ref: Mapped[str | None] = mapped_column(String(60))
+    issue_date: Mapped[date | None] = mapped_column(Date)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    paid_date: Mapped[date | None] = mapped_column(Date)
+    override_reason: Mapped[str | None] = mapped_column(Text)
+
+
+# ---------------------------------------------------------------- platform
+class Event(Model):
+    __tablename__ = "events"
+    type: Mapped[str] = mapped_column(String(60), index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    delivered: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class Webhook(Model):
+    __tablename__ = "webhooks"
+    url: Mapped[str] = mapped_column(String(500))
+    events: Mapped[list] = mapped_column(JSON, default=list)  # ["*"] or specific types
+    secret: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class IntegrationRun(Model):
+    __tablename__ = "integration_runs"
+    integration: Mapped[str] = mapped_column(String(50))
+    mode: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(20))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AuditLog(Model):
+    __tablename__ = "audit_logs"
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(60))
+    entity: Mapped[str] = mapped_column(String(60))
+    entity_id: Mapped[int | None] = mapped_column(Integer)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)

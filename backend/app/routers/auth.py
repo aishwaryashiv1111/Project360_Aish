@@ -1,0 +1,58 @@
+from fastapi import APIRouter, Body, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import User
+from ..security import ROLES, audit, create_token, current_user, hash_password, require, verify_password
+from ..services.common import get_or_404
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+users = APIRouter(prefix="/users", tags=["users"])
+
+
+@router.post("/login")
+def login(data: dict = Body(...), db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == (data.get("email") or "").lower().strip()).first()
+    if not user or not user.active or not verify_password(data.get("password") or "", user.password_hash):
+        raise HTTPException(401, "Invalid email or password")
+    return {"token": create_token(user), "user": user.to_dict()}
+
+
+@router.get("/me")
+def me(user: User = Depends(current_user)):
+    return user.to_dict()
+
+
+@users.get("")
+def list_users(db: Session = Depends(get_db), user=Depends(current_user)):
+    return [u.to_dict() for u in db.query(User).order_by(User.name)]
+
+
+@users.post("")
+def create_user(data: dict = Body(...), db: Session = Depends(get_db), admin=Depends(require("admin"))):
+    if data.get("role") not in ROLES:
+        raise HTTPException(422, f"role must be one of {ROLES}")
+    if not data.get("email") or not data.get("password") or not data.get("name"):
+        raise HTTPException(422, "name, email and password are required")
+    if db.query(User).filter(User.email == data["email"].lower()).first():
+        raise HTTPException(409, "Email already exists")
+    u = User(email=data["email"].lower(), name=data["name"], role=data["role"], title=data.get("title"),
+             password_hash=hash_password(data["password"]))
+    db.add(u)
+    db.flush()
+    audit(db, admin, "create", "User", u.id)
+    db.commit()
+    return u.to_dict()
+
+
+@users.put("/{user_id}")
+def update_user(user_id: int, data: dict = Body(...), db: Session = Depends(get_db), admin=Depends(require("admin"))):
+    u = get_or_404(db, User, user_id)
+    for f in ("name", "role", "title", "active"):
+        if f in data:
+            setattr(u, f, data[f])
+    if data.get("password"):
+        u.password_hash = hash_password(data["password"])
+    audit(db, admin, "update", "User", u.id)
+    db.commit()
+    return u.to_dict()
