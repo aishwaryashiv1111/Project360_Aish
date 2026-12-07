@@ -2,16 +2,24 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, fmt } from '../api'
-import { Badge, Kpi, Table, Tabs, useAction, useLoad } from '../components/ui'
+import { Badge, Kpi, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
 import { C } from './Dashboard'
 
 export default function Reports() {
   const [year, setYear] = useState(new Date().getFullYear())
   const [tab, setTab] = useState('P&L')
-  const [pnl] = useLoad(`/reports/pnl?year=${year}`)
+  const { user } = useApp()
+  const finance = ['admin', 'management', 'finance', 'pmo'].includes(user.role)
+  const [pnl] = useLoad(finance ? `/reports/pnl?year=${year}` : null)
   const [monthly] = useLoad(`/reports/monthly?year=${year}`)
   const [pipe] = useLoad('/reports/pipeline')
-  const [rec] = useLoad('/reports/receivables')
+  const [rec] = useLoad(finance ? '/reports/receivables' : null)
+  const noAccess = (what) => (
+    <div className="card empty">
+      <b>{what} is visible to Management, Finance and PMO.</b>
+      <div style={{ marginTop: 6 }}>You are signed in as {user.name} ({user.title || user.role}). Ask an admin to change your role if you need it.</div>
+    </div>
+  )
   const [view, setView] = useState('project')
   const act = useAction()
   const cur = pnl?.currency || 'GBP'
@@ -23,8 +31,8 @@ export default function Reports() {
         <div><h1>Reports &amp; P&amp;L</h1><p>Revenue, cost and margin for management, in {cur} at the configured FX rates.</p></div>
         <div className="row">
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ width: 110 }}>{[0, 1, 2].map((d) => <option key={d}>{new Date().getFullYear() - d}</option>)}</select>
-          <button onClick={() => api.download(`/reports/export/${{ 'P&L': 'pnl', 'Revenue & cost by month': 'monthly', Pipeline: 'pipeline', Receivables: 'receivables' }[tab]}.csv?year=${year}`, `project360_${tab}.csv`)}>Export CSV</button>
-          <button className="primary" onClick={() => act(() => api.post('/integrations/zoho-analytics/push', { year }), 'Reporting tables pushed to Zoho Analytics')}>Push to Zoho Analytics</button>
+          {(finance || ['Revenue & cost by month', 'Pipeline'].includes(tab)) && <button onClick={() => api.download(`/reports/export/${{ 'P&L': 'pnl', 'Revenue & cost by month': 'monthly', Pipeline: 'pipeline', Receivables: 'receivables' }[tab]}.csv?year=${year}`, `project360_${tab}.csv`)}>Export CSV</button>}
+          {['admin', 'finance', 'pmo'].includes(user.role) && <button className="primary" onClick={() => act(() => api.post('/integrations/zoho-analytics/push', { year }), 'Reporting tables pushed to Zoho Analytics')}>Push to Zoho Analytics</button>}
         </div>
       </div>
       {T && <div className="grid g4" style={{ marginBottom: 16 }}>
@@ -34,6 +42,8 @@ export default function Reports() {
         <Kpi label="Forecast (signed/approved SOWs)" value={m(T.revenue_forecast)} sub={`${fmt.pct(T.margin_pct_forecast)} forecast margin`} />
       </div>}
       <Tabs tabs={['P&L', 'Revenue & cost by month', 'Pipeline', 'Receivables']} on={tab} set={setTab} />
+      {tab === 'P&L' && !finance && noAccess('The P&L')}
+      {tab === 'Receivables' && !finance && noAccess('Receivables')}
       {tab === 'P&L' && pnl && (
         <div className="card flush">
           <div className="row" style={{ padding: '14px 18px 0' }}>{['project', 'account', 'entity'].map((v) => <button key={v} className={`sm ${view === v ? 'primary' : ''}`} onClick={() => setView(v)}>By {v}</button>)}</div>

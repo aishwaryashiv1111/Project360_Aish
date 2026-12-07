@@ -27,12 +27,19 @@ ratecard_router = crud_router(RateCard, "/rate-cards", ["role", "location", "cur
                               ("finance", "pmo"), ("role",), order=RateCard.role)
 
 VIEW = ("management", "finance", "pmo", "sales")
+FINANCIAL_ROLES = ("admin", "management", "finance", "pmo")
 
 
 # ------------------------------------------------------------ reports
 @reports.get("/dashboard")
 def dashboard(year: int | None = None, db: Session = Depends(get_db), user=Depends(current_user)):
-    return report_service.dashboard(db, year or date.today().year)
+    d = report_service.dashboard(db, year or date.today().year)
+    if user.role not in FINANCIAL_ROLES:  # same rule as /reports/pnl: no company financials for sales
+        for k in ("revenue_ytd", "cost_ytd", "gross_margin_ytd", "margin_pct_ytd", "unbilled_wip", "margin_pct_incl_unbilled",
+                  "revenue_forecast", "receivables"):
+            d["kpis"].pop(k, None)
+        d.update(monthly=[], top_projects=[], aging=[], restricted=True)
+    return d
 
 
 @reports.get("/monthly")

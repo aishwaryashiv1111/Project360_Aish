@@ -17,11 +17,15 @@ except Exception:
     sys.exit(1)
 PY
 done
-(cd backend && nohup python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload > /tmp/p360-api.log 2>&1 &)
-(cd frontend && nohup npm run dev > /tmp/p360-ui.log 2>&1 &)
-sleep 3
+# setsid detaches the servers so they keep running after the Codespaces start-up step ends
+(cd backend && setsid nohup python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload > /tmp/p360-api.log 2>&1 < /dev/null &)
+(cd frontend && [ -d node_modules ] || npm install --no-audit --no-fund > /tmp/p360-npm.log 2>&1)
+(cd frontend && setsid nohup npm run dev > /tmp/p360-ui.log 2>&1 < /dev/null &)
+sleep 6
+if ! curl -s -o /dev/null http://localhost:5173/; then echo "UI dev server did not start; last log lines:"; tail -20 /tmp/p360-ui.log; fi
 echo "Project 360 is starting (Zoho mode: ${ZOHO_MODE:-mock})"
 echo "  UI : port 5173   (open the forwarded address from the PORTS tab)"
+echo "       or port 8000, which serves the built UI and the API together"
 echo "  API: port 8000   /api/docs"
 echo "  Logs: tail -f /tmp/p360-api.log /tmp/p360-ui.log"
 echo "  Sign in: cfo@sandhata.com / Project360!  (other demo users on the login page)"

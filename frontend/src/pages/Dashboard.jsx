@@ -12,6 +12,7 @@ export default function Dashboard() {
   if (!d) return <div className="empty">Loading dashboard…</div>
   const K = d.kpis
   const m = (v) => fmt.money(v, d.currency)
+  if (d.restricted) return <SalesDashboard d={d} m={m} />
   const chart = d.monthly.map((r) => ({ month: fmt.month(r.month), Billed: r.revenue_actual, Unbilled: r.revenue_unbilled, Cost: r.cost_actual, 'Forecast revenue': r.revenue_forecast }))
   return (
     <>
@@ -76,6 +77,28 @@ export default function Dashboard() {
           <Table rows={d.aging} cols={[{ h: 'Bucket', k: 'bucket' }, { h: 'Amount', n: 1, r: (a) => m(a.amount) }]} />
         </div>
       </div>
+    </>
+  )
+}
+
+function SalesDashboard({ d, m }) {
+  const K = d.kpis
+  return (
+    <>
+      <div className="page-head"><div><h1>Dashboard</h1><p>Pipeline and delivery status · company financials are visible to Management, Finance and PMO</p></div>
+        <Link to="/deals"><button className="primary">Open deals</button></Link></div>
+      <div className="grid g4" style={{ marginBottom: 16 }}>
+        <Kpi label="Open pipeline" value={m(K.open_pipeline)} sub={`${m(K.weighted_pipeline)} weighted`} />
+        <Kpi label="Win rate" value={fmt.pct(K.win_rate)} />
+        <Kpi label="Closed-won awaiting PMO" value={K.new_intakes} warn={K.new_intakes > 0} />
+        <Kpi label="POs awaiting client" value={K.pos_pending} sub={`${K.po_follow_ups_overdue} follow-up(s) overdue`} warn={K.po_follow_ups_overdue > 0} />
+      </div>
+      <div className="card"><h2>Pipeline by stage</h2>
+        <ResponsiveContainer width="100%" height={300}>
+          <BarChart data={d.pipeline}><CartesianGrid stroke="#eef2f7" vertical={false} /><XAxis dataKey="stage" tick={{ fontSize: 12 }} />
+            <YAxis tickFormatter={k} tick={{ fontSize: 12 }} width={48} /><Tooltip formatter={(v) => m(v)} />
+            <Bar dataKey="amount" name="Value" fill={C.forecast} radius={[3, 3, 0, 0]} /></BarChart>
+        </ResponsiveContainer></div>
     </>
   )
 }
