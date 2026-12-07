@@ -4,30 +4,102 @@
   "service": "app",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "features": {
-    "ghcr.io/devcontainers/features/node:1": { "version": "20" }
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "20"
+    }
   },
-  "forwardPorts": [5173, 8000],
+  "forwardPorts": [
+    5173,
+    8000
+  ],
   "portsAttributes": {
-    "5173": { "label": "Project 360 (UI)", "onAutoForward": "openBrowser" },
-    "8000": { "label": "Project 360 API (/api/docs)", "onAutoForward": "silent" }
+    "5173": {
+      "label": "Project 360 (UI)",
+      "onAutoForward": "openBrowser"
+    },
+    "8000": {
+      "label": "Project 360 API (/api/docs)",
+      "onAutoForward": "silent"
+    }
   },
   "postCreateCommand": "bash scripts/setup.sh",
   "postStartCommand": "bash scripts/start-dev.sh",
   "secrets": {
-    "ZOHO_CLIENT_ID": { "description": "Zoho API console client ID (Self Client or server-based app). Optional: leave empty to run with simulated Zoho data." },
-    "ZOHO_CLIENT_SECRET": { "description": "Zoho API console client secret." },
-    "ZOHO_REFRESH_TOKEN": { "description": "Refresh token with scopes ZOHOPEOPLE.timetracker.READ, ZOHOPEOPLE.forms.READ, ZohoAnalytics.data.ALL." },
-    "ZOHO_ANALYTICS_ORG_ID": { "description": "Zoho Analytics organisation ID." },
-    "ZOHO_ANALYTICS_WORKSPACE_ID": { "description": "Zoho Analytics workspace ID that holds the timesheet data." },
-    "ZOHO_ANALYTICS_CTR_VIEW_ID": { "description": "View ID of the Consolidated Timesheet Report in Zoho Analytics." }
+    "ZOHO_CLIENT_ID": {
+      "description": "Zoho API console client ID (Self Client or server-based app). Optional: leave empty to run with simulated Zoho data."
+    },
+    "ZOHO_CLIENT_SECRET": {
+      "description": "Zoho API console client secret."
+    },
+    "ZOHO_REFRESH_TOKEN": {
+      "description": "Refresh token with scopes ZOHOPEOPLE.timetracker.READ, ZOHOPEOPLE.forms.READ, ZohoAnalytics.data.ALL."
+    },
+    "ZOHO_ANALYTICS_ORG_ID": {
+      "description": "Zoho Analytics organisation ID."
+    },
+    "ZOHO_ANALYTICS_WORKSPACE_ID": {
+      "description": "Zoho Analytics workspace ID that holds the timesheet data."
+    },
+    "ZOHO_ANALYTICS_CTR_VIEW_ID": {
+      "description": "View ID of the Consolidated Timesheet Report in Zoho Analytics."
+    },
+    "EXOTEL_API_KEY": {
+      "description": "Exotel API key (Exotel \u2192 Settings \u2192 API settings). Optional: without it the dialer runs in simulated mode."
+    },
+    "EXOTEL_API_TOKEN": {
+      "description": "Exotel API token."
+    },
+    "EXOTEL_SID": {
+      "description": "Exotel Account SID."
+    },
+    "EXOTEL_CALLER_ID": {
+      "description": "Your ExoPhone number shown to clients as caller ID."
+    },
+    "EXOTEL_SUBDOMAIN": {
+      "description": "api.in.exotel.com (Mumbai cluster) or api.exotel.com (Singapore cluster)."
+    },
+    "EXOTEL_WEBHOOK_TOKEN": {
+      "description": "Any long random string; protects the call-status callback."
+    },
+    "WHATSAPP_TOKEN": {
+      "description": "Meta System User permanent access token with whatsapp_business_messaging permission. Optional: without it WhatsApp runs in simulated mode."
+    },
+    "WHATSAPP_PHONE_NUMBER_ID": {
+      "description": "Phone number ID of Sandhata's WhatsApp Business number (Meta app \u2192 WhatsApp \u2192 API setup)."
+    },
+    "WHATSAPP_APP_SECRET": {
+      "description": "Meta app secret, used to verify incoming webhook signatures."
+    },
+    "WHATSAPP_VERIFY_TOKEN": {
+      "description": "Any random string; enter the same value in the Meta webhook configuration."
+    },
+    "PUBLIC_BASE_URL": {
+      "description": "Public HTTPS address of the API for provider callbacks, e.g. the forwarded address of port 8000 (made public)."
+    }
   },
   "customizations": {
     "vscode": {
-      "extensions": ["ms-python.python", "ms-python.vscode-pylance", "dbaeumer.vscode-eslint", "mtxr.sqltools", "mtxr.sqltools-driver-pg"],
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "dbaeumer.vscode-eslint",
+        "mtxr.sqltools",
+        "mtxr.sqltools-driver-pg"
+      ],
       "settings": {
         "python.testing.pytestEnabled": true,
         "python.testing.cwd": "${workspaceFolder}/backend",
-        "sqltools.connections": [{ "name": "Project 360 DB", "driver": "PostgreSQL", "server": "db", "port": 5432, "database": "project360", "username": "p360", "password": "p360" }]
+        "sqltools.connections": [
+          {
+            "name": "Project 360 DB",
+            "driver": "PostgreSQL",
+            "server": "db",
+            "port": 5432,
+            "database": "project360",
+            "username": "p360",
+            "password": "p360"
+          }
+        ]
       }
     }
   }

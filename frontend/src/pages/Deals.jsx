@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, fmt } from '../api'
 import { Badge, CURRENCIES, FormModal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
 import AccountPicker from '../components/AccountPicker'
+import { CallButton, FollowUpCard, FollowUpForm, WhatsAppButton } from '../components/Comms'
+import { CommsTable } from './Sales'
 
 const ENTITY_CURRENCY = { UK: 'GBP', US: 'USD', IN: 'INR', AE: 'AED' }
 
@@ -100,6 +102,11 @@ export function DealDetail() {
   const [users] = useLoad('/users')
   const [edit, setEdit] = useState(false)
   const [note, setNote] = useState('')
+  const [kind, setKind] = useState('Note')
+  const [fu, setFu] = useState(false)
+  const [contacts] = useLoad(d ? `/crm/accounts/${d.account_id}` : null)
+  const [fus, reloadFus] = useLoad(`/follow-ups?deal_id=${id}&status=Open`)
+  const [comms, reloadComms] = useLoad(`/communications?deal_id=${id}`)
   const act = useAction()
   if (!d) return <div className="empty">Loading…</div>
   const closed = d.stage.startsWith('Closed')
@@ -128,14 +135,34 @@ export function DealDetail() {
         </div>
         {d.description && <p className="muted">{d.description}</p>}
       </div>
-      <div className="card">
+      <div className="grid g2" style={{ marginBottom: 16, alignItems: 'start' }}>
+        <div className="card flush">
+          <h2>Contacts</h2>
+          <Table rows={contacts?.contacts} empty="No contacts on this account. Add them on the account page." cols={[
+            { h: 'Contact', r: (c) => <>{c.name}<div className="small muted">{c.title} · {c.phone || 'no phone'}</div></> },
+            { h: '', r: (c) => <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <CallButton contact={c} dealId={d.id} small onDone={() => { reload(); reloadComms() }} />
+              <WhatsAppButton contact={c} dealId={d.id} small onDone={() => { reload(); reloadComms() }} /></div> }]} />
+        </div>
+        <div className="card">
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}><h2 style={{ margin: 0 }}>Follow-ups</h2>
+            <button className="sm primary" onClick={() => setFu(true)}>+ Follow-up</button></div>
+          <div style={{ display: 'grid', gap: 8 }}>{(fus || []).map((f) => <FollowUpCard key={f.id} f={f} onChange={reloadFus} compact />)}</div>
+          {fus?.length === 0 && <div className="muted small">No open follow-ups for this deal.</div>}
+        </div>
+      </div>
+      <div className="card" style={{ marginBottom: 16 }}>
         <h2>Activity</h2>
         <div className="row" style={{ marginBottom: 12 }}>
-          <input placeholder="Log a call, meeting or note…" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} />
-          <button className="primary" disabled={!note} onClick={async () => { await act(() => api.post(`/crm/deals/${id}/activities`, { note, kind: 'Note' })); setNote(''); reload() }}>Add</button>
+          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ width: 130 }}>{['Note', 'Meeting', 'Call', 'Email'].map((k) => <option key={k}>{k}</option>)}</select>
+          <input placeholder="Log a meeting, call, email or note…" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} />
+          <button className="primary" disabled={!note} onClick={async () => { await act(() => api.post(`/crm/deals/${id}/activities`, { note, kind })); setNote(''); reload() }}>Add</button>
         </div>
         <Table rows={d.activities} cols={[{ h: 'When', r: (a) => fmt.date(a.created_at) }, { h: 'Type', r: (a) => <Badge s={a.kind} /> }, { h: 'Note', k: 'note' }, { h: 'By', r: (a) => a.user || 'System' }]} />
       </div>
+      <div className="card flush"><h2>Calls and WhatsApp</h2><CommsTable rows={comms} /></div>
+      {fu && <FollowUpForm initial={{ deal_id: d.id, account_id: d.account_id, title: `Follow up: ${d.name}` }} contacts={contacts?.contacts}
+        onClose={() => setFu(false)} onSaved={reloadFus} />}
       {edit && <FormModal title="Edit deal" fields={dealFields(accounts, users, true, reloadAccounts)} initial={d} onClose={() => setEdit(false)}
         onSubmit={async ({ _currency_touched, ...v }) => { await act(() => api.put(`/crm/deals/${id}`, v), 'Saved'); setEdit(false); reload() }} />}
     </>

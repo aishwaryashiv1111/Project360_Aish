@@ -11,7 +11,8 @@ export default function Integrations() {
   return (
     <>
       <div className="page-head"><div><h1>Integrations</h1><p>How Project 360 talks to Zoho People, Zoho Analytics and any other system.</p></div></div>
-      <Tabs tabs={['Zoho', 'Event log', ...(user.role === 'admin' ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
+      <Tabs tabs={['Zoho', 'Calls & WhatsApp', 'Event log', ...(user.role === 'admin' ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
+      {tab === 'Calls & WhatsApp' && <CommsSetup s={s} />}
       {tab === 'Zoho' && (
         <>
           <div className={`alert ${s.zoho_mode === 'live' ? 'ok' : 'info'}`}>
@@ -58,6 +59,44 @@ function Webhooks({ types }) {
       {show && <FormModal title="Add webhook" onClose={() => setShow(false)} initial={{ events: '*' }}
         fields={[{ k: 'url', label: 'URL', required: true, full: true }, { k: 'events', label: 'Events (comma separated, * for all)', full: true, help: types.join(', ') }]}
         onSubmit={async (v) => { await act(() => api.post('/integrations/webhooks', { url: v.url, events: v.events.split(',').map((x) => x.trim()).filter(Boolean) }), 'Webhook added'); setShow(false); reload() }} />}
+    </>
+  )
+}
+
+function Mode({ m }) { return <Badge s={m === 'live' ? 'Live' : 'Mock (simulated)'} tone={m === 'live' ? 'green' : 'amber'} /> }
+
+function CommsSetup({ s }) {
+  const ex = s.exotel, wa = s.whatsapp
+  return (
+    <>
+      {!s.public_base_url && <div className="alert">Set <span className="mono">PUBLIC_BASE_URL</span> to this app's public HTTPS address so Exotel and Meta can send call results and incoming messages back. In Codespaces, make port 8000 public and use its forwarded address. Without it, calls still work: Project 360 polls Exotel for the result.</div>}
+      <div className="grid g2">
+        <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Exotel: dialer and call recording</h2><Mode m={ex.mode} /></div>
+          <p className="muted">Click Call on any contact. Exotel rings your phone first, then the client, records the call (unless the contact opted out) and logs it on the deal.</p>
+          <div className="meta" style={{ marginBottom: 12 }}><div><span>Credentials</span><b>{ex.configured ? 'Set' : 'Not set'}</b></div><div><span>API cluster</span><b className="mono">{ex.subdomain}</b></div>
+            <div><span>ExoPhone (caller ID)</span><b>{ex.caller_id || '—'}</b></div><div><span>Recording</span><b>{ex.recording ? 'On' : 'Off'}</b></div></div>
+          <h3>Set up</h3>
+          <ol className="small" style={{ paddingLeft: 18, lineHeight: 1.7 }}>
+            <li>In Exotel: Settings → API settings, copy the API key, API token and Account SID. Note your ExoPhone number.</li>
+            <li>Add Codespaces secrets <span className="mono">EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_SID, EXOTEL_CALLER_ID</span>, a random <span className="mono">EXOTEL_WEBHOOK_TOKEN</span>, and <span className="mono">EXOTEL_SUBDOMAIN</span> (api.in.exotel.com for Mumbai, api.exotel.com for Singapore).</li>
+            <li>Add a recording notice to your ExoPhone greeting (e.g. “This call may be recorded for quality and training”). UK GDPR and Indian rules expect callers to be told.</li>
+            <li>Each salesperson adds their own phone number under their profile (click your name, top right).</li>
+          </ol>
+          {ex.callback_url && <p className="small">Status callback: <span className="mono">{ex.callback_url}</span></p>}
+        </div>
+        <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>WhatsApp Business (Meta Cloud API)</h2><Mode m={wa.mode} /></div>
+          <p className="muted">Send and receive WhatsApp from the deal or contact. Every message is stored on the contact and deal; client replies arrive in Conversations.</p>
+          <div className="meta" style={{ marginBottom: 12 }}><div><span>Credentials</span><b>{wa.configured ? 'Set' : 'Not set'}</b></div><div><span>Graph API</span><b className="mono">{wa.graph_version}</b></div>
+            <div><span>App secret (signature check)</span><b>{wa.app_secret_set ? 'Set' : 'Not set'}</b></div><div><span>Verify token</span><b>{wa.verify_token_set ? 'Set' : 'Not set'}</b></div></div>
+          <h3>Set up</h3>
+          <ol className="small" style={{ paddingLeft: 18, lineHeight: 1.7 }}>
+            <li>In Meta Business Suite: create a WhatsApp Business account, add and verify Sandhata's business number, and create a System User with a permanent access token.</li>
+            <li>Add Codespaces secrets <span className="mono">WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET</span> and a random <span className="mono">WHATSAPP_VERIFY_TOKEN</span>.</li>
+            <li>In the Meta app: WhatsApp → Configuration → Callback URL {wa.webhook_url ? <span className="mono">{wa.webhook_url}</span> : <span className="mono">PUBLIC_BASE_URL/api/webhooks/whatsapp</span>}, same verify token, subscribe to <span className="mono">messages</span>.</li>
+            <li>Create message templates in WhatsApp Manager, get them approved, then add them in Admin → WhatsApp templates.</li>
+          </ol>
+        </div>
+      </div>
     </>
   )
 }

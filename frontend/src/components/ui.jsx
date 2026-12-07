@@ -69,12 +69,12 @@ export function Table({ cols, rows, empty = 'Nothing here yet', onRow, foot }) {
   return (
     <div className="tablewrap">
       <table>
-        <thead><tr>{cols.map((c) => <th key={c.k || c.h} className={c.n ? 'n' : ''}>{c.h}</th>)}</tr></thead>
+        <thead><tr>{cols.map((c, ci) => <th key={`${ci}-${c.k || c.h}`} className={c.n ? 'n' : ''}>{c.h}</th>)}</tr></thead>
         <tbody>
           {rows.length === 0 && <tr><td colSpan={cols.length} className="empty">{empty}</td></tr>}
           {rows.map((r, i) => (
             <tr key={r.id ?? i} onClick={onRow ? () => onRow(r) : undefined} style={onRow ? { cursor: 'pointer' } : undefined}>
-              {cols.map((c) => <td key={c.k || c.h} className={c.n ? 'n' : ''}>{c.r ? c.r(r) : r[c.k]}</td>)}
+              {cols.map((c, ci) => <td key={`${ci}-${c.k || c.h}`} className={c.n ? 'n' : ''}>{c.r ? c.r(r) : r[c.k]}</td>)}
             </tr>
           ))}
           {foot}

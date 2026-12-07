@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, auth } from './api'
 import { AppCtx, Toast, useApp } from './components/ui'
 import Login from './pages/Login'
@@ -16,10 +16,12 @@ import Invoices from './pages/Invoices'
 import Reports from './pages/Reports'
 import Integrations from './pages/Integrations'
 import Admin from './pages/Admin'
+import { Conversations, FollowUps, Leaderboard, MyDay } from './pages/Sales'
+import { ProfileModal } from './components/Comms'
 
 const NAV = [
-  ['Overview', [['/', 'Dashboard']]],
-  ['CRM', [['/deals', 'Deals'], ['/accounts', 'Accounts']]],
+  ['Overview', [['/my-day', 'My day', 'today'], ['/', 'Dashboard']]],
+  ['CRM', [['/deals', 'Deals'], ['/accounts', 'Accounts'], ['/conversations', 'Conversations', 'wa'], ['/follow-ups', 'Follow-ups'], ['/leaderboard', 'Leaderboard']]],
   ['PMO', [['/intakes', 'PMO inbox', 'intakes'], ['/projects', 'Projects'], ['/sows', 'SOWs'], ['/templates', 'SOW templates'],
     ['/purchase-orders', 'Purchase orders', 'pos']]],
   ['Delivery & billing', [['/timesheets', 'Timesheets & recon'], ['/invoices', 'Invoicing']]],
@@ -53,14 +55,22 @@ export default function App() {
 function Shell() {
   const [counts, setCounts] = useState({})
   const nav = useNavigate()
+  const loc = useLocation()
   const { user, setUser } = useApp()
+  const [menu, setMenu] = useState(false)
+  const [profile, setProfile] = useState(false)
+  useEffect(() => { setMenu(false) }, [loc.pathname])
   useEffect(() => {
-    Promise.all([api.get('/pmo/intakes'), api.get('/purchase-orders')]).then(([i, p]) =>
-      setCounts({ intakes: i.filter((x) => x.status === 'New').length, pos: p.filter((x) => x.overdue_follow_up).length }))
+    const load = () => Promise.all([api.get('/pmo/intakes'), api.get('/purchase-orders'), api.get('/my-day'), api.get('/whatsapp/threads')]).then(([i, p, d, w]) =>
+      setCounts({ intakes: i.filter((x) => x.status === 'New').length, pos: p.filter((x) => x.overdue_follow_up).length,
+        today: d.follow_ups.filter((f) => f.bucket !== 'Upcoming').length, wa: w.filter((t) => t.awaiting_reply).length }))
       .catch(() => {})
+    load()
+    const t = setInterval(load, 60000)
+    return () => clearInterval(t)
   }, [])
   return (
-        <div className="shell">
+        <div className={`shell ${menu ? 'menu-open' : ''}`}>
           <nav className="nav">
             <div className="brand"><span className="ring" /><div>Project 360<small>Sandhata Lead-to-Cash</small></div></div>
             {NAV.map(([sec, items]) => (
@@ -74,13 +84,18 @@ function Shell() {
           </nav>
           <div className="main">
             <div className="topbar">
-              <span className="muted small">Lead → Deal → PMO → SOW → PO → Timesheets → Invoice → P&amp;L</span>
-              <span className="row who">{user.name} · {user.title || user.role}
+              <button className="hamburger" aria-label="Menu" onClick={() => setMenu((m) => !m)}>☰</button>
+              <span className="muted small crumb">Lead → Deal → PMO → SOW → PO → Timesheets → Invoice → P&amp;L</span>
+              <span className="row who"><button className="link" onClick={() => setProfile(true)} title="My profile: phone and password">{user.name} · {user.title || user.role}</button>
                 <button className="sm" onClick={() => { auth.set(null); setUser(null); nav('/login') }}>Sign out</button></span>
             </div>
             <div className="page">
               <Routes>
                 <Route path="/" element={<Dashboard />} />
+                <Route path="/my-day" element={<MyDay />} />
+                <Route path="/leaderboard" element={<Leaderboard />} />
+                <Route path="/conversations" element={<Conversations />} />
+                <Route path="/follow-ups" element={<FollowUps />} />
                 <Route path="/accounts" element={<Accounts />} />
                 <Route path="/accounts/:id" element={<AccountDetail />} />
                 <Route path="/deals" element={<Deals />} />
@@ -101,6 +116,13 @@ function Shell() {
               </Routes>
             </div>
           </div>
+          <div className="nav-scrim" onClick={() => setMenu(false)} />
+          <nav className="tabbar">
+            {[['/my-day', '☀', 'My day', 'today'], ['/deals', '◆', 'Deals'], ['/conversations', '💬', 'Chats', 'wa'], ['/leaderboard', '🏆', 'Board']].map(([to, i, l, c]) => (
+              <NavLink key={to} to={to}><span className="ti">{i}{c && counts[c] > 0 && <em>{counts[c]}</em>}</span>{l}</NavLink>))}
+            <button onClick={() => setMenu(true)}><span className="ti">☰</span>More</button>
+          </nav>
+          {profile && <ProfileModal onClose={() => setProfile(false)} />}
         </div>
   )
 }

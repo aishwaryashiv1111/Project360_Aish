@@ -17,7 +17,7 @@ router = APIRouter(prefix="/crm", tags=["crm"])
 ACCOUNT_FIELDS = ["name", "industry", "country", "website", "account_head_id", "entity_code", "procurement_system", "zoho_id"]
 DEAL_FIELDS = ["name", "account_id", "deal_type", "amount", "currency", "expected_close", "owner_id", "account_head_id",
                "client_requester", "description", "zoho_id"]
-CONTACT_FIELDS = ["account_id", "name", "email", "phone", "title"]
+CONTACT_FIELDS = ["account_id", "name", "email", "phone", "title", "whatsapp_opt_in", "do_not_record"]
 W = ("sales", "pmo")
 
 

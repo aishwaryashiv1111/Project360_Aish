@@ -22,7 +22,7 @@ function CrudTab({ path, cols, fields, title, initial = {} }) {
 export default function Admin() {
   const { user } = useApp()
   const [tab, setTab] = useState('Rate card')
-  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
+  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', 'Follow-up rules', 'WhatsApp templates', ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
   return (
     <>
       <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>
@@ -49,10 +49,27 @@ export default function Admin() {
         cols={[{ h: 'Currency', k: 'currency' }, { h: 'Rate to reporting currency', n: 1, k: 'rate_to_reporting' }, { h: 'Updated', r: (r) => fmt.date(r.created_at) }]}
         fields={[{ k: 'currency', label: 'Currency', required: true }, { k: 'rate_to_reporting', label: '1 unit = x GBP', type: 'number', required: true }]} />}
       {tab === 'Users' && <CrudTab path="/users" title="user" initial={{ role: 'pmo' }}
-        cols={[{ h: 'Name', k: 'name' }, { h: 'Email', k: 'email' }, { h: 'Role', k: 'role' }, { h: 'Title', k: 'title' }, { h: 'Status', r: (u) => <Badge s={u.active ? 'Active' : 'Disabled'} tone={u.active ? 'green' : 'red'} /> }]}
+        cols={[{ h: 'Name', k: 'name' }, { h: 'Email', k: 'email' }, { h: 'Role', k: 'role' }, { h: 'Title', k: 'title' }, { h: 'Phone (dialer)', k: 'phone' }, { h: 'Status', r: (u) => <Badge s={u.active ? 'Active' : 'Disabled'} tone={u.active ? 'green' : 'red'} /> }]}
         fields={[{ k: 'name', label: 'Name', required: true }, { k: 'email', label: 'Email', type: 'email', required: true }, { k: 'role', label: 'Role', type: 'select', options: ROLES },
           { k: 'title', label: 'Title (drives reconciliation sign-off)', type: 'select', options: TITLES }, { k: 'password', label: 'Password (set / reset)', type: 'password' },
+          { k: 'phone', label: 'Phone for the dialer (rings first)', placeholder: '+91 98xxxxxxxx' },
           { k: 'active', label: 'Active', type: 'checkbox' }]} />}
+      {tab === 'Follow-up rules' && <>
+        <p className="muted">Custom cadence: when a deal enters a stage, a follow-up is created for its Account Head after the set number of days, optionally repeating until the deal closes. Use <span className="mono">{'{deal}'}</span> in the title.</p>
+        <CrudTab path="/follow-up-rules" title="rule" initial={{ stage: 'Proposal', days_after: 2, channel: 'Call', active: true }}
+          cols={[{ h: 'When a deal enters', k: 'stage' }, { h: 'After', n: 1, r: (r) => `${r.days_after} d` }, { h: 'Channel', k: 'channel' }, { h: 'Follow-up', k: 'title' },
+            { h: 'Repeat', r: (r) => r.repeat_every_days ? `every ${r.repeat_every_days} d` : '—' }, { h: 'Status', r: (r) => <Badge s={r.active ? 'Active' : 'Off'} tone={r.active ? 'green' : ''} /> }]}
+          fields={[{ k: 'stage', label: 'Stage', type: 'select', options: ['Qualification', 'Needs Analysis', 'Proposal', 'Negotiation', 'Closed-Won', 'Closed-Lost'].map((x) => ({ v: x, l: x })) },
+            { k: 'days_after', label: 'Days after', type: 'number' }, { k: 'channel', label: 'Channel', type: 'select', options: ['Call', 'WhatsApp', 'Meeting', 'Email', 'Task'].map((x) => ({ v: x, l: x })) },
+            { k: 'repeat_every_days', label: 'Repeat every (days, optional)', type: 'number' }, { k: 'title', label: 'Follow-up title', full: true, required: true }, { k: 'active', label: 'Active', type: 'checkbox' }]} /></>}
+      {tab === 'WhatsApp templates' && <>
+        <p className="muted">WhatsApp only allows approved templates to start a conversation (or after 24 hours of silence). Create and get each template approved in Meta WhatsApp Manager first, then add it here with the same name and language.</p>
+        <CrudTab path="/whatsapp/templates" title="template" initial={{ language: 'en', params: 0, active: true }}
+          cols={[{ h: 'Name', r: (t) => <span className="mono">{t.name}</span> }, { h: 'Language', k: 'language' }, { h: 'Text', k: 'body' }, { h: 'Variables', n: 1, k: 'params' },
+            { h: 'Status', r: (t) => <Badge s={t.active ? 'Active' : 'Off'} tone={t.active ? 'green' : ''} /> }]}
+          fields={[{ k: 'name', label: 'Template name (as in Meta)', required: true }, { k: 'language', label: 'Language code', placeholder: 'en, en_US, en_GB' },
+            { k: 'body', label: 'Body text (use {{1}}, {{2}} for variables)', type: 'textarea', full: true, required: true }, { k: 'params', label: 'Number of variables', type: 'number' },
+            { k: 'active', label: 'Active', type: 'checkbox' }]} /></>}
       {tab === 'Audit log' && <AuditLog />}
     </>
   )

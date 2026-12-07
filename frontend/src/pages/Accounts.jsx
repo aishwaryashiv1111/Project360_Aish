@@ -2,6 +2,12 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fmt } from '../api'
 import { Badge, ENTITIES, FormModal, Modal, Table, opts, useAction, useLoad } from '../components/ui'
+import { CallButton, WhatsAppButton } from '../components/Comms'
+
+const CONTACT_FIELDS = [{ k: 'name', label: 'Name', required: true }, { k: 'title', label: 'Title' }, { k: 'email', label: 'Email', type: 'email' },
+  { k: 'phone', label: 'Phone (with country code)', placeholder: '+44 7700 900123' },
+  { k: 'whatsapp_opt_in', label: 'Has agreed to receive WhatsApp messages', type: 'checkbox' },
+  { k: 'do_not_record', label: 'Do not record calls with this contact', type: 'checkbox' }]
 
 export function accountFields(users) {
   return [
@@ -91,17 +97,21 @@ export function AccountDetail() {
           <Table rows={a.projects} cols={[{ h: 'Code', r: (p) => <Link to={`/projects/${p.id}`}>{p.code}</Link> }, { h: 'Name', k: 'name' },
             { h: 'Status', r: (p) => <Badge s={p.status} /> }]} /></div>
         <div className="card flush"><h2>Contacts</h2>
-          <Table rows={a.contacts} cols={[{ h: 'Name', k: 'name' }, { h: 'Title', k: 'title' }, { h: 'Email', k: 'email' }, { h: 'Phone', k: 'phone' },
-            { h: '', r: (c) => <button className="sm danger" onClick={async () => { await act(() => api.del(`/crm/contacts/${c.id}`), 'Removed'); reload() }}>Remove</button> }]} /></div>
+          <Table rows={a.contacts} cols={[{ h: 'Name', r: (c) => <>{c.name}<div className="small muted">{c.title}</div></> }, { h: 'Phone / email', r: (c) => <>{c.phone || '—'}<div className="small muted">{c.email}</div></> },
+            { h: 'Consent', r: (c) => <>{c.whatsapp_opt_in && <Badge s="WhatsApp opt-in" tone="teal" />} {c.do_not_record && <Badge s="No recording" tone="amber" />}</> },
+            { h: '', r: (c) => <div className="row" style={{ justifyContent: 'flex-end' }}><CallButton contact={c} small /><WhatsAppButton contact={c} small />
+              <button className="sm" onClick={() => setShow(c)}>Edit</button>
+              <button className="sm danger" onClick={async () => { await act(() => api.del(`/crm/contacts/${c.id}`), 'Removed'); reload() }}>Remove</button></div> }]} /></div>
         <div className="card"><h2>Commercial setup</h2>
           <div className="meta"><div><span>Procurement</span><b>{a.procurement_system || '—'}</b></div><div><span>Website</span><b>{a.website || '—'}</b></div>
             <div><span>Zoho CRM id</span><b>{a.zoho_id || '—'}</b></div></div></div>
       </div>
       {show === 'edit' && <FormModal title="Edit account" fields={accountFields(users)} initial={a} onClose={() => setShow(null)}
         onSubmit={async (v) => { await act(() => api.put(`/crm/accounts/${id}`, v), 'Saved'); setShow(null); reload() }} />}
-      {show === 'contact' && <FormModal title="Add contact" onClose={() => setShow(null)} fields={[{ k: 'name', label: 'Name', required: true },
-        { k: 'title', label: 'Title' }, { k: 'email', label: 'Email', type: 'email' }, { k: 'phone', label: 'Phone' }]}
+      {show === 'contact' && <FormModal title="Add contact" onClose={() => setShow(null)} fields={CONTACT_FIELDS}
         onSubmit={async (v) => { await act(() => api.post('/crm/contacts', { ...v, account_id: a.id }), 'Contact added'); setShow(null); reload() }} />}
+      {show && typeof show === 'object' && <FormModal title={`Edit contact: ${show.name}`} initial={show} onClose={() => setShow(null)} fields={CONTACT_FIELDS}
+        onSubmit={async (v) => { await act(() => api.put(`/crm/contacts/${show.id}`, v), 'Contact saved'); setShow(null); reload() }} />}
     </>
   )
 }

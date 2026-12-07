@@ -23,6 +23,21 @@ def me(user: User = Depends(current_user)):
     return user.to_dict()
 
 
+@router.put("/me")
+def update_me(data: dict = Body(...), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Users can set their own phone (the dialer rings it first) and change their password."""
+    if "phone" in data:
+        user.phone = (data.get("phone") or "").strip() or None
+    if data.get("new_password"):
+        if not verify_password(data.get("current_password") or "", user.password_hash):
+            raise HTTPException(400, "Current password is incorrect")
+        if len(data["new_password"]) < 8:
+            raise HTTPException(422, "New password must be at least 8 characters")
+        user.password_hash = hash_password(data["new_password"])
+    db.commit()
+    return user.to_dict()
+
+
 @users.get("")
 def list_users(db: Session = Depends(get_db), user=Depends(current_user)):
     return [u.to_dict() for u in db.query(User).order_by(User.name)]
@@ -36,7 +51,7 @@ def create_user(data: dict = Body(...), db: Session = Depends(get_db), admin=Dep
         raise HTTPException(422, "name, email and password are required")
     if db.query(User).filter(User.email == data["email"].lower()).first():
         raise HTTPException(409, "Email already exists")
-    u = User(email=data["email"].lower(), name=data["name"], role=data["role"], title=data.get("title"),
+    u = User(email=data["email"].lower(), name=data["name"], role=data["role"], title=data.get("title"), phone=data.get("phone"),
              password_hash=hash_password(data["password"]))
     db.add(u)
     db.flush()
@@ -48,7 +63,7 @@ def create_user(data: dict = Body(...), db: Session = Depends(get_db), admin=Dep
 @users.put("/{user_id}")
 def update_user(user_id: int, data: dict = Body(...), db: Session = Depends(get_db), admin=Depends(require("admin"))):
     u = get_or_404(db, User, user_id)
-    for f in ("name", "role", "title", "active"):
+    for f in ("name", "role", "title", "active", "phone"):
         if f in data:
             setattr(u, f, data[f])
     if data.get("password"):

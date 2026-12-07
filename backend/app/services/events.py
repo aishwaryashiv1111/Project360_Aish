@@ -19,6 +19,7 @@ EVENT_TYPES = [
     "deal.stage_changed", "deal.closed_won", "intake.accepted", "sow.status_changed", "sow.signed",
     "po.requested", "po.chased", "po.received", "milestone.completed", "recon.approved",
     "invoice.created", "invoice.status_changed", "timesheets.synced", "analytics.pushed",
+    "call.started", "call.completed", "whatsapp.sent", "whatsapp.received",
 ]
 
 

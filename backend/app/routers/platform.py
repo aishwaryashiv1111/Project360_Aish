@@ -90,6 +90,15 @@ def status(db: Session = Depends(get_db), user=Depends(current_user)):
         "zoho_analytics": {"base_url": settings.zoho_analytics_url, "workspace_set": bool(settings.zoho_analytics_workspace_id),
                            "ctr_view_set": bool(settings.zoho_analytics_ctr_view_id)},
         "runs": [r.to_dict() for r in runs], "event_types": events.EVENT_TYPES,
+        "exotel": {"mode": settings.telephony_mode, "subdomain": settings.exotel_subdomain, "caller_id": settings.exotel_caller_id or None,
+                   "configured": bool(settings.exotel_api_key and settings.exotel_api_token and settings.exotel_sid and settings.exotel_caller_id),
+                   "recording": settings.call_recording, "webhook_token_set": bool(settings.exotel_webhook_token),
+                   "callback_url": f"{settings.public_base_url}/api/webhooks/exotel?token=<EXOTEL_WEBHOOK_TOKEN>" if settings.public_base_url else None},
+        "whatsapp": {"mode": settings.whatsapp_mode, "graph_version": settings.whatsapp_graph_version,
+                     "configured": bool(settings.whatsapp_token and settings.whatsapp_phone_number_id),
+                     "app_secret_set": bool(settings.whatsapp_app_secret), "verify_token_set": bool(settings.whatsapp_verify_token),
+                     "webhook_url": f"{settings.public_base_url}/api/webhooks/whatsapp" if settings.public_base_url else None},
+        "public_base_url": settings.public_base_url or None,
     }
 
 

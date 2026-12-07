@@ -84,6 +84,17 @@ Today a deal is tracked in Zoho CRM. When it reaches **Closed-Won**, the Account
    - Mock mode for Zoho until OAuth credentials are provided
 12. **Security**: login, role-based access (Admin, Sales/Account Head, PMO, Finance, Management), audit trail
 
+### 2.1a Sales productivity (added Dec 2026, inspired by telecrm's feature list)
+
+| Feature | How Project 360 does it |
+|---|---|
+| WhatsApp chat sync | Meta WhatsApp Cloud API (official). Outbound from deal/contact; inbound via signed webhook, matched to the contact by number and logged on the open deal. 24-hour customer-service window and opt-in enforced; approved templates outside the window. Personal WhatsApp accounts are not synced (against WhatsApp terms). |
+| 1-click dialer | Exotel "Connect Two Numbers": rings the salesperson's phone, then the client, ExoPhone as caller ID. Call, duration and outcome logged on the deal. |
+| Call recording | Exotel recording, played through Project 360 (caller, management, admin only; playback audited). Per-contact "do not record"; recording notice on the ExoPhone greeting for UK GDPR / India. |
+| Simple, mobile-first | "My day" screen designed for phones, bottom tab bar, one-tap actions, installable to the home screen. |
+| Real-time leaderboard | Revenue won and activity points (call 2, WhatsApp 1, meeting 3, follow-up 1) by week / month / quarter / year, refreshing every 30 seconds. |
+| Custom follow-ups | One-off, recurring cadence, from call outcomes, and stage rules (e.g. Proposal → chase every 7 days); auto-closed when the deal closes. |
+
 ### 2.2 Out of scope for MVP (next phases)
 
 - E-signature (DocuSign/Zoho Sign) for SOW and PDF rendering with company letterhead

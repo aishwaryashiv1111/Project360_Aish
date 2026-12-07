@@ -210,3 +210,109 @@ def seed(db: Session):
     recon_service.review(db, rec_nov, users["sowlead"], "Checked against roster; one unmapped job code to resolve")
     recon_service.build(db, nb.id, "2026-11")
     db.commit()
+
+
+def seed_sales_reference(db: Session, demo: bool = True):
+    """Follow-up cadence rules, WhatsApp templates and (demo) call/WhatsApp history. Idempotent: safe on every start,
+    and fills in an existing database created before these features existed."""
+    import random
+    from datetime import datetime, timedelta
+    from .models import Activity, Communication, FollowUp, FollowUpRule, WhatsAppTemplate
+
+    if not db.query(FollowUpRule).first():
+        db.add_all([
+            FollowUpRule(stage="Qualification", days_after=2, channel="Call", title="Discovery call: {deal}"),
+            FollowUpRule(stage="Proposal", days_after=3, channel="Call", title="Chase proposal feedback: {deal}", repeat_every_days=7),
+            FollowUpRule(stage="Negotiation", days_after=2, channel="Meeting", title="Commercial review: {deal}", repeat_every_days=5),
+            FollowUpRule(stage="Closed-Won", days_after=1, channel="Call", title="Thank the client and introduce PMO: {deal}"),
+        ])
+    if not db.query(WhatsAppTemplate).first():
+        db.add_all([
+            WhatsAppTemplate(name="hello_world", language="en_US", body="Hello World", params=0),
+            WhatsAppTemplate(name="proposal_follow_up", language="en", params=2,
+                             body="Hi {{1}}, following up on our proposal for {{2}}. Would you have 15 minutes this week to discuss?"),
+            WhatsAppTemplate(name="meeting_reminder", language="en", params=2,
+                             body="Hi {{1}}, a quick reminder of our meeting on {{2}}. Looking forward to speaking with you."),
+        ])
+    db.flush()
+    if not demo or db.query(Communication).first():
+        db.commit()
+        return
+
+    rnd = random.Random(360)
+    users = {u.email.split("@")[0]: u for u in db.query(User)}
+    phones = {"accounthead": "+919000010001", "sales": "+447700900101", "sowlead": "+919000010002", "pmolead": "+919000010003",
+              "pmohead": "+919000010004", "finance": "+447700900102"}
+    for k, ph in phones.items():
+        if k in users and not users[k].phone:
+            users[k].phone = ph
+    accounts = {a.name: a for a in db.query(Account)}
+    extra = [("Arcadia Insurance", "VP Quality Engineering", "+12025550143"), ("Helios Energy", "Finance Transformation Lead", "+971501234567"),
+             ("Northbridge Bank", "Procurement Manager", "+447700900211")]
+    for acc_name, title, ph in extra:
+        a = accounts.get(acc_name)
+        if a and not db.query(Contact).filter(Contact.account_id == a.id, Contact.title == title).first():
+            db.add(Contact(account_id=a.id, name=title, title=title, phone=ph, email=None))
+    fill = iter(["+447700900301", "+447700900302", "+447700900303", "+447700900304", "+447700900305"])
+    for ct in db.query(Contact).filter(Contact.phone.is_(None)):
+        ct.phone = next(fill, None)
+    for ct in db.query(Contact):
+        ct.whatsapp_opt_in = ct.whatsapp_opt_in or rnd.random() < 0.7
+        ct.do_not_record = bool(ct.do_not_record)
+    db.flush()
+
+    now = datetime.utcnow()
+    span = max(now.day - 1, 6)  # keep most demo history inside the current month so the leaderboard has data
+    reps = [u for u in (users.get("accounthead"), users.get("sales")) if u]
+    for rep in reps:
+        deals = [d for d in db.query(Deal) if (d.account_head_id or d.owner_id) == rep.id]
+        contacts = [c for c in db.query(Contact) if any(d.account_id == c.account_id for d in deals)] or db.query(Contact).all()
+        n_calls = 26 if rep is reps[0] else 18
+        for i in range(n_calls):
+            ct = rnd.choice(contacts)
+            deal = next((d for d in deals if d.account_id == ct.account_id), None)
+            when = now - timedelta(days=rnd.randint(0, span), hours=rnd.randint(0, 8), minutes=rnd.randint(0, 59))
+            status = rnd.choices(["completed", "no-answer", "busy"], weights=[7, 2, 1])[0]
+            dur = rnd.randint(60, 900) if status == "completed" else 0
+            c = Communication(channel="call", direction="outbound", user_id=rep.id, contact_id=ct.id, account_id=ct.account_id,
+                              deal_id=deal.id if deal else None, from_number=rep.phone, to_number=ct.phone, status=status, duration_sec=dur,
+                              recorded=status == "completed" and not ct.do_not_record,
+                              recording_url="mock://recording" if status == "completed" else None, provider="mock",
+                              external_id=f"mock-seed-{rep.id}-{i}", outcome=rnd.choice(["Interested", "Call back later", "Sent details", None]) if status == "completed" else None,
+                              meta={"activity_logged": True}, created_at=when)
+            db.add(c)
+            if deal:
+                db.add(Activity(deal_id=deal.id, kind="Call", user_id=rep.id, created_at=when,
+                                note=f"Call to {ct.name} · {status}" + (f" · {dur // 60}m {dur % 60:02d}s" if dur else "")))
+        for i in range(10 if rep is reps[0] else 14):
+            ct = rnd.choice([c for c in contacts if c.whatsapp_opt_in] or contacts)
+            deal = next((d for d in deals if d.account_id == ct.account_id), None)
+            when = now - timedelta(days=rnd.randint(0, span), hours=rnd.randint(1, 8))
+            db.add(Communication(channel="whatsapp", direction="outbound", user_id=rep.id, contact_id=ct.id, account_id=ct.account_id,
+                                 deal_id=deal.id if deal else None, to_number=ct.phone, status=rnd.choice(["delivered", "read"]), provider="mock",
+                                 body=rnd.choice(["Sharing the revised proposal deck now.", "Thanks for your time today. Notes attached.",
+                                                  "Could we move our call to Thursday 11am?", "Hi, following up on the SOW draft."]),
+                                 external_id=f"wamid.seed.{rep.id}.{i}", created_at=when))
+            if rnd.random() < 0.6:
+                db.add(Communication(channel="whatsapp", direction="inbound", contact_id=ct.id, account_id=ct.account_id,
+                                     deal_id=deal.id if deal else None, from_number=ct.phone, status="received", provider="mock",
+                                     body=rnd.choice(["Thanks, will review and revert.", "Thursday works.", "Received, sharing internally.",
+                                                      "Can you send the rate card as well?"]),
+                                     external_id=f"wamid.seed.in.{rep.id}.{i}", created_at=when + timedelta(minutes=rnd.randint(5, 240))))
+        for i in range(4 if rep is reps[0] else 6):
+            deal = rnd.choice(deals) if deals else None
+            if deal:
+                db.add(Activity(deal_id=deal.id, kind="Meeting", user_id=rep.id, note=rnd.choice(["Workshop with client architects", "Commercial review", "Exec sponsor check-in"]),
+                                created_at=now - timedelta(days=rnd.randint(0, span))))
+        open_deals = [d for d in deals if d.stage not in ("Closed-Won", "Closed-Lost")] or deals
+        for i, (days, done) in enumerate([(-6, True), (-4, True), (-3, True), (-2, False), (-1, False), (0, False), (0, False), (2, False), (5, False)]):
+            deal = open_deals[i % len(open_deals)] if open_deals else None
+            ct = next((c for c in contacts if deal and c.account_id == deal.account_id), None)
+            due = (now + timedelta(days=days)).replace(hour=10 + i % 6, minute=0, second=0, microsecond=0)
+            db.add(FollowUp(title=rnd.choice(["Chase SOW comments", "Confirm decision makers", "Share case study", "Book commercial review",
+                                              "Check PO status with procurement"]) + (f": {deal.name}" if deal else ""),
+                            owner_id=rep.id, deal_id=deal.id if deal else None, account_id=deal.account_id if deal else None,
+                            contact_id=ct.id if ct else None, channel=rnd.choice(["Call", "WhatsApp", "Meeting", "Email"]), due_at=due,
+                            status="Done" if done else "Open", done_at=due if done else None, outcome="Done" if done else None,
+                            repeat_every_days=7 if i == 7 else None, source="manual"))
+    db.commit()

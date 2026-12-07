@@ -18,3 +18,24 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def ensure_columns() -> list[str]:
+    """create_all() makes new tables but never alters existing ones. Add any model column missing from an
+    existing table (nullable, no data rewrite) so an upgraded Codespace keeps its data."""
+    from sqlalchemy import inspect, text
+    added = []
+    insp = inspect(engine)
+    existing_tables = set(insp.get_table_names())
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if table.name not in existing_tables:
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl = col.type.compile(dialect=engine.dialect)
+                conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl}'))
+                added.append(f"{table.name}.{col.name}")
+    return added

@@ -21,7 +21,12 @@ CRM deal ─▶ Closed-Won ─▶ PMO inbox ─▶ SOW (from template) ─▶ re
 | **Timesheets & recon** | Zoho People / Zoho Analytics CTR sync or CSV upload, job-code → SOW mapping, account roster, holidays & leave, defaulters, forecast vs actual, invoiceable value, 3-level sign-off |
 | **Invoicing** | Milestone and month-end T&M invoices, PO checks, tax per billing entity, Fieldglass / GRN / Ariba status, numbering |
 | **Reports** | Management dashboard, P&L by project / account / entity, revenue vs cost by month, pipeline, receivables, CSV export, push to Zoho Analytics |
-| **Integrations** | Zoho People, Zoho Analytics, event log, HMAC-signed webhooks, REST API (`/api/docs`) |
+| **My day** | Phone-first daily list: overdue / today / upcoming follow-ups with one-tap Call, WhatsApp, Done, Snooze; installable on phones |
+| **1-click dialer + recording** | Call from any contact, deal or follow-up via Exotel (rings you, then the client); recording, outcome and next follow-up logged on the deal; per-contact "do not record" |
+| **WhatsApp** | Meta WhatsApp Cloud API: send from the deal/contact, incoming replies synced to the contact and deal, 24-hour rule and opt-in enforced, approved templates |
+| **Follow-ups** | One-off, recurring (custom cadence), from call outcomes, or automatic stage rules (e.g. "chase proposal every 7 days"); auto-stop when the deal closes |
+| **Leaderboard** | Live ranking of Account Heads by revenue won and activity points (calls, WhatsApp, meetings, follow-ups), by week / month / quarter / year |
+| **Integrations** | Zoho People, Zoho Analytics, Exotel, WhatsApp, event log, HMAC-signed webhooks, REST API (`/api/docs`) |
 
 Requirements and design: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
@@ -76,6 +81,16 @@ Then: **Timesheets & recon → Timesheets (CTR) → Sync from Zoho People** (or 
 
 No credentials yet? Export the CTR from Zoho Analytics as CSV and use **Upload CTR (CSV)**. Both long and wide (one column per day) layouts work; see `samples/`.
 
+## Connect Exotel (dialer + recording) and WhatsApp
+
+Both run in **simulated mode** until credentials are added, so every screen can be tried today. Step-by-step instructions are in the app under **Integrations → Calls & WhatsApp**. In short:
+
+- **Exotel:** add Codespaces secrets `EXOTEL_API_KEY`, `EXOTEL_API_TOKEN`, `EXOTEL_SID`, `EXOTEL_CALLER_ID` (your ExoPhone), `EXOTEL_SUBDOMAIN` (`api.in.exotel.com` or `api.exotel.com`) and a random `EXOTEL_WEBHOOK_TOKEN`. Each salesperson adds their own phone number (click your name, top right). Add a "this call may be recorded" notice to the ExoPhone greeting.
+- **WhatsApp:** verify Sandhata's business number in Meta, then add `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` and a random `WHATSAPP_VERIFY_TOKEN`. Point the Meta webhook to `PUBLIC_BASE_URL/api/webhooks/whatsapp`. Create templates in WhatsApp Manager and add them under **Admin → WhatsApp templates**.
+- **Callbacks:** set `PUBLIC_BASE_URL` to a public HTTPS address of the API (in Codespaces: make port 8000 public and use its address). Without it, calls still complete because the app polls Exotel, but incoming WhatsApp messages need the webhook.
+
+When the credentials are present, `scripts/start-dev.sh` switches that integration to live mode automatically.
+
 ## Migrate from Zoho CRM
 
 Zoho CRM → *Setup → Data Administration → Export* → Accounts, Contacts, Deals as CSV.
@@ -125,4 +140,7 @@ samples/               example CTR and Zoho CRM CSV files
 - No invoice without a received PO, unless Finance overrides with a recorded reason. Invoices can't exceed the remaining PO balance.
 - Month-end T&M invoices need that month's reconciliation approved by SOW Lead → PMO Lead → PMO Head (checked against each user's title).
 - A milestone is invoiced once. Invoice numbers are assigned per billing entity when submitted.
+- WhatsApp: free text only within 24 hours of the client's last message; otherwise an approved template, and only to contacts who opted in. Incoming webhooks are signature-checked and de-duplicated.
+- Calls are recorded unless the contact is marked "do not record"; recordings play only for the caller, management and admin, and every playback is audited.
+- Follow-ups on a deal stop automatically when it is closed; stage rules create the next ones.
 - Every change is written to the audit log and every business event to the event log / webhooks.

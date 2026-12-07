@@ -166,3 +166,113 @@ def test_account_lookup_and_duplicates(c):
     me = c.get("/api/auth/me", headers=sales).json()
     acc = c.post("/api/crm/accounts", json={"name": "Zephyr Logistics", "entity_code": "UK"}, headers=sales).json()
     assert acc["account_head_id"] == me["id"]
+
+
+def test_dialer_recording_and_outcome(c):
+    sales, other = login(c, "accounthead"), login(c, "sales")
+    acc = c.get("/api/crm/accounts", headers=sales).json()
+    vf = next(a for a in acc if a["name"] == "Vodafone UK")
+    ct = c.get(f"/api/crm/accounts/{vf['id']}", headers=sales).json()["contacts"][0]
+    ok = None
+    for _ in range(12):  # mock calls sometimes ring out; try until one connects
+        call = c.post("/api/calls", json={"contact_id": ct["id"]}, headers=sales).json()
+        assert call["provider"] == "mock" and call["deal"]
+        if call["status"] == "completed":
+            ok = call
+            break
+    assert ok and ok["has_recording"] and "recording_url" not in ok  # provider URL never exposed
+    assert c.get(f"/api/calls/{ok['id']}/recording", headers=sales).status_code == 200
+    assert c.get(f"/api/calls/{ok['id']}/recording", headers=other).status_code == 403  # another rep can't listen
+    assert c.get(f"/api/calls/{ok['id']}/recording", headers=login(c, "cfo")).status_code == 200
+    r = c.post(f"/api/calls/{ok['id']}/outcome", json={"outcome": "Interested", "follow_up": {"due_at": "2030-01-02T10:00:00"}}, headers=sales).json()
+    assert r["follow_up_id"]
+    # do-not-record is respected
+    c.put(f"/api/crm/contacts/{ct['id']}", json={"do_not_record": True}, headers=sales)
+    assert c.post("/api/calls", json={"contact_id": ct["id"]}, headers=sales).json()["recorded"] is False
+    c.put(f"/api/crm/contacts/{ct['id']}", json={"do_not_record": False}, headers=sales)
+
+
+def test_whatsapp_rules_and_webhooks(c):
+    sales = login(c, "accounthead")
+    me_acc = c.post("/api/crm/accounts", json={"name": "Quartz Telecom", "entity_code": "UK"}, headers=sales).json()
+    ct = c.post("/api/crm/contacts", json={"account_id": me_acc["id"], "name": "Asha", "phone": "+44 7700 900999"}, headers=sales).json()
+    tpl = next(t for t in c.get("/api/whatsapp/templates", headers=sales).json() if t["name"] == "proposal_follow_up")
+    # no conversation yet: free text blocked, template blocked without opt-in
+    r = c.post("/api/whatsapp/send", json={"contact_id": ct["id"], "text": "hi"}, headers=sales)
+    assert r.status_code == 400 and "24 hours" in r.json()["detail"]
+    r = c.post("/api/whatsapp/send", json={"contact_id": ct["id"], "template_id": tpl["id"], "params": ["Asha", "SOW"]}, headers=sales)
+    assert r.status_code == 400 and "opted in" in r.json()["detail"]
+    c.put(f"/api/crm/contacts/{ct['id']}", json={"whatsapp_opt_in": True}, headers=sales)
+    sent = c.post("/api/whatsapp/send", json={"contact_id": ct["id"], "template_id": tpl["id"], "params": ["Asha", "SOW"]}, headers=sales).json()
+    assert sent["body"].startswith("Hi Asha, following up on our proposal for SOW")
+    # inbound via Meta webhook (mock mode: no app secret needed) opens the 24h window; number formats differ
+    body = {"entry": [{"changes": [{"value": {"contacts": [{"wa_id": "447700900999", "profile": {"name": "Asha"}}],
+            "messages": [{"id": "wamid.T1", "from": "447700900999", "type": "text", "text": {"body": "Sounds good"}, "timestamp": "1"}]}}]}]}
+    assert c.post("/api/webhooks/whatsapp", json=body).json()["messages"] == 1
+    assert c.post("/api/webhooks/whatsapp", json=body).status_code == 200  # Meta retry is ignored
+    th = c.get(f"/api/whatsapp/thread/{ct['id']}", headers=sales).json()
+    assert th["window_open"] and [m["direction"] for m in th["messages"]] == ["outbound", "inbound"]
+    assert c.post("/api/whatsapp/send", json={"contact_id": ct["id"], "text": "Great, talk Thursday"}, headers=sales).status_code == 200
+    # delivery status update
+    c.post("/api/webhooks/whatsapp", json={"entry": [{"changes": [{"value": {"statuses": [{"id": sent["external_id"], "status": "read"}]}}]}]})
+    assert c.get(f"/api/whatsapp/thread/{ct['id']}", headers=sales).json()["messages"][0]["status"] == "read"
+    # webhook verification handshake
+    assert c.get("/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=1").status_code == 403
+
+
+def test_meta_signature_check():
+    import hashlib, hmac
+    from app.config import settings
+    from app.integrations import comms
+    settings.whatsapp_app_secret = "s3cret"
+    try:
+        raw = b'{"entry":[]}'
+        good = "sha256=" + hmac.new(b"s3cret", raw, hashlib.sha256).hexdigest()
+        assert comms.verify_meta_signature(raw, good)
+        assert not comms.verify_meta_signature(raw, "sha256=deadbeef")
+        assert not comms.verify_meta_signature(raw, None)
+    finally:
+        settings.whatsapp_app_secret = ""
+
+
+def test_follow_up_rules_recurrence_and_leaderboard(c):
+    sales = login(c, "accounthead")
+    me = c.get("/api/auth/me", headers=sales).json()
+    acc = c.post("/api/crm/accounts", json={"name": "Orbit Retail", "entity_code": "UK"}, headers=sales).json()
+    deal = c.post("/api/crm/deals", json={"name": "Orbit API", "account_id": acc["id"], "amount": 50000, "currency": "GBP"}, headers=sales).json()
+    c.post(f"/api/crm/deals/{deal['id']}/stage", json={"stage": "Proposal"}, headers=sales)
+    fus = c.get(f"/api/follow-ups?deal_id={deal['id']}", headers=sales).json()
+    rule_fu = next(f for f in fus if f["source"] == "rule")
+    assert rule_fu["title"] == "Chase proposal feedback: Orbit API" and rule_fu["repeat_every_days"] == 7 and rule_fu["owner_id"] == me["id"]
+    out = c.post(f"/api/follow-ups/{rule_fu['id']}/complete", json={"outcome": "Client reviewing"}, headers=sales).json()
+    assert len(out["created"]) == 1  # recurring: next one scheduled automatically
+    before = next(r for r in c.get("/api/leaderboard?period=year", headers=sales).json()["revenue"] if r["user_id"] == me["id"])
+    c.post(f"/api/crm/deals/{deal['id']}/stage", json={"stage": "Closed-Won"}, headers=sales)
+    open_after = c.get(f"/api/follow-ups?deal_id={deal['id']}", headers=sales).json()
+    assert all(f["source"] == "rule" and "Thank the client" in f["title"] for f in open_after)  # chase stopped, won-rule added
+    after = next(r for r in c.get("/api/leaderboard?period=year", headers=sales).json()["revenue"] if r["user_id"] == me["id"])
+    assert after["revenue_won"] == before["revenue_won"] + 50000
+    assert c.get("/api/leaderboard?period=decade", headers=sales).status_code == 422
+
+
+def test_upgrade_existing_database(tmp_path):
+    """A database created before this release gains the new columns and tables on start-up."""
+    from sqlalchemy import create_engine, inspect, text
+    import app.db as dbmod
+    url = f"sqlite:///{tmp_path}/old.db"
+    old = create_engine(url)
+    with old.begin() as cx:
+        cx.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY, created_at DATETIME, email VARCHAR(200), name VARCHAR(200), role VARCHAR(30), title VARCHAR(100), password_hash VARCHAR(200), active BOOLEAN)"))
+        cx.execute(text("INSERT INTO users (email, name, role, password_hash, active) VALUES ('x@y.z', 'X', 'sales', 'h', 1)"))
+    saved = dbmod.engine
+    dbmod.engine = old
+    try:
+        dbmod.Base.metadata.create_all(old)
+        added = dbmod.ensure_columns()
+    finally:
+        dbmod.engine = saved
+    assert "users.phone" in added
+    cols = {c["name"] for c in inspect(old).get_columns("users")}
+    assert "phone" in cols and "communications" in inspect(old).get_table_names()
+    with old.connect() as cx:
+        assert cx.execute(text("select email from users")).scalar() == "x@y.z"  # data kept

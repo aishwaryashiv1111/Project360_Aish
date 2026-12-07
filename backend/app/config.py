@@ -22,6 +22,24 @@ class Settings:
         self.zoho_analytics_workspace_id = os.getenv("ZOHO_ANALYTICS_WORKSPACE_ID", "")
         self.zoho_analytics_ctr_view_id = os.getenv("ZOHO_ANALYTICS_CTR_VIEW_ID", "")
         self.webhook_timeout = float(os.getenv("WEBHOOK_TIMEOUT", "5"))
+        # Public HTTPS address of this API, used for provider callbacks (Exotel status, WhatsApp webhook)
+        self.public_base_url = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+        # Telephony (Exotel)
+        self.telephony_mode = os.getenv("TELEPHONY_MODE", "mock")  # mock | live
+        self.exotel_api_key = os.getenv("EXOTEL_API_KEY", "")
+        self.exotel_api_token = os.getenv("EXOTEL_API_TOKEN", "")
+        self.exotel_sid = os.getenv("EXOTEL_SID", "")
+        self.exotel_subdomain = os.getenv("EXOTEL_SUBDOMAIN", "api.in.exotel.com")  # api.exotel.com (Singapore) or api.in.exotel.com (Mumbai)
+        self.exotel_caller_id = os.getenv("EXOTEL_CALLER_ID", "")  # your ExoPhone
+        self.exotel_webhook_token = os.getenv("EXOTEL_WEBHOOK_TOKEN", "")
+        self.call_recording = os.getenv("CALL_RECORDING", "true").lower() == "true"
+        # WhatsApp (Meta Cloud API)
+        self.whatsapp_mode = os.getenv("WHATSAPP_MODE", "mock")  # mock | live
+        self.whatsapp_token = os.getenv("WHATSAPP_TOKEN", "")
+        self.whatsapp_phone_number_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+        self.whatsapp_app_secret = os.getenv("WHATSAPP_APP_SECRET", "")
+        self.whatsapp_verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+        self.whatsapp_graph_version = os.getenv("WHATSAPP_GRAPH_VERSION", "v23.0")
 
 
 settings = Settings()

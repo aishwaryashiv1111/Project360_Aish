@@ -6,6 +6,12 @@ cd "$(dirname "$0")/.."
 if [[ -n "${ZOHO_CLIENT_ID:-}" && -n "${ZOHO_CLIENT_SECRET:-}" && -n "${ZOHO_REFRESH_TOKEN:-}" && "${ZOHO_MODE:-mock}" == "mock" && "${ZOHO_FORCE_MOCK:-}" != "1" ]]; then
   export ZOHO_MODE=live
 fi
+if [[ -n "${EXOTEL_API_KEY:-}" && -n "${EXOTEL_API_TOKEN:-}" && -n "${EXOTEL_SID:-}" && "${TELEPHONY_MODE:-mock}" == "mock" && "${TELEPHONY_FORCE_MOCK:-}" != "1" ]]; then
+  export TELEPHONY_MODE=live
+fi
+if [[ -n "${WHATSAPP_TOKEN:-}" && -n "${WHATSAPP_PHONE_NUMBER_ID:-}" && "${WHATSAPP_MODE:-mock}" == "mock" && "${WHATSAPP_FORCE_MOCK:-}" != "1" ]]; then
+  export WHATSAPP_MODE=live
+fi
 pkill -f "uvicorn app.main:app" 2>/dev/null || true
 pkill -f "vite --host" 2>/dev/null || true
 for i in {1..30}; do python - <<'PY' && break || sleep 1
@@ -23,7 +29,7 @@ done
 (cd frontend && setsid nohup npm run dev > /tmp/p360-ui.log 2>&1 < /dev/null &)
 sleep 6
 if ! curl -s -o /dev/null http://localhost:5173/; then echo "UI dev server did not start; last log lines:"; tail -20 /tmp/p360-ui.log; fi
-echo "Project 360 is starting (Zoho mode: ${ZOHO_MODE:-mock})"
+echo "Project 360 is starting (Zoho: ${ZOHO_MODE:-mock} · calls: ${TELEPHONY_MODE:-mock} · WhatsApp: ${WHATSAPP_MODE:-mock})"
 echo "  UI : port 5173   (open the forwarded address from the PORTS tab)"
 echo "       or port 8000, which serves the built UI and the API together"
 echo "  API: port 8000   /api/docs"

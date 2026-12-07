@@ -37,6 +37,7 @@ class User(Model):
     title: Mapped[str | None] = mapped_column(String(100))  # e.g. SOW Lead, PMO Lead, PMO Head
     password_hash: Mapped[str] = mapped_column(String(200))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    phone: Mapped[str | None] = mapped_column(String(30))  # agent's own phone: the dialer rings this first
 
 
 class Entity(Model):
@@ -94,6 +95,8 @@ class Contact(Model):
     email: Mapped[str | None] = mapped_column(String(200))
     phone: Mapped[str | None] = mapped_column(String(50))
     title: Mapped[str | None] = mapped_column(String(100))
+    whatsapp_opt_in: Mapped[bool | None] = mapped_column(Boolean, default=False)  # consent to receive WhatsApp
+    do_not_record: Mapped[bool | None] = mapped_column(Boolean, default=False)  # never record calls with this contact
     account = relationship("Account", back_populates="contacts")
 
 
@@ -374,3 +377,67 @@ class AuditLog(Model):
     entity: Mapped[str] = mapped_column(String(60))
     entity_id: Mapped[int | None] = mapped_column(Integer)
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+# ---------------------------------------------------------------- sales productivity: calls, WhatsApp, follow-ups
+class Communication(Model):
+    """One call (Exotel) or one WhatsApp message (Meta Cloud API), logged against contact / deal / account."""
+    __tablename__ = "communications"
+    channel: Mapped[str] = mapped_column(String(20), index=True)  # call | whatsapp
+    direction: Mapped[str] = mapped_column(String(10), default="outbound")  # outbound | inbound
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    contact_id: Mapped[int | None] = mapped_column(ForeignKey("contacts.id"))
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))
+    deal_id: Mapped[int | None] = mapped_column(ForeignKey("deals.id"))
+    from_number: Mapped[str | None] = mapped_column(String(40))
+    to_number: Mapped[str | None] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(30), default="queued")  # call: queued|ringing|completed|no-answer|busy|failed ; wa: sent|delivered|read|failed|received
+    duration_sec: Mapped[int | None] = mapped_column(Integer)
+    recorded: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    recording_url: Mapped[str | None] = mapped_column(String(600))
+    body: Mapped[str | None] = mapped_column(Text)
+    template: Mapped[str | None] = mapped_column(String(100))
+    outcome: Mapped[str | None] = mapped_column(String(60))  # Interested / Call back / Not reachable / ...
+    notes: Mapped[str | None] = mapped_column(Text)
+    external_id: Mapped[str | None] = mapped_column(String(120), index=True)  # Exotel CallSid / WhatsApp message id
+    provider: Mapped[str | None] = mapped_column(String(20))  # exotel | meta | mock
+    meta: Mapped[dict | None] = mapped_column(JSON, default=dict)
+
+
+class FollowUp(Model):
+    __tablename__ = "follow_ups"
+    title: Mapped[str] = mapped_column(String(300))
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    deal_id: Mapped[int | None] = mapped_column(ForeignKey("deals.id"))
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))
+    contact_id: Mapped[int | None] = mapped_column(ForeignKey("contacts.id"))
+    channel: Mapped[str] = mapped_column(String(20), default="Call")  # Call | WhatsApp | Email | Meeting | Task
+    due_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    repeat_every_days: Mapped[int | None] = mapped_column(Integer)  # custom cadence: e.g. every 7 days until closed
+    repeat_until: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="Open")  # Open | Done | Skipped
+    done_at: Mapped[datetime | None] = mapped_column(DateTime)
+    outcome: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(30), default="manual")  # manual | rule | call-outcome | recurring
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class FollowUpRule(Model):
+    """Custom cadence: when a deal enters a stage, schedule a follow-up for its owner after N days."""
+    __tablename__ = "follow_up_rules"
+    stage: Mapped[str] = mapped_column(String(30))
+    days_after: Mapped[int] = mapped_column(Integer, default=2)
+    channel: Mapped[str] = mapped_column(String(20), default="Call")
+    title: Mapped[str] = mapped_column(String(300))
+    repeat_every_days: Mapped[int | None] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class WhatsAppTemplate(Model):
+    """Approved message templates (must also exist and be approved in Meta WhatsApp Manager)."""
+    __tablename__ = "whatsapp_templates"
+    name: Mapped[str] = mapped_column(String(100))
+    language: Mapped[str] = mapped_column(String(10), default="en")
+    body: Mapped[str] = mapped_column(Text)  # preview text with {{1}}, {{2}} placeholders
+    params: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
