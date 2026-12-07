@@ -115,13 +115,13 @@ export function FormModal({ title, fields, initial = {}, onSubmit, onClose, subm
   return (
     <Modal title={title} onClose={onClose} wide={wide}>
       <form className="form" onSubmit={submit}>
-        {fields.map((f) => (
-          <label key={f.k} className={`f ${f.full ? 'full' : ''}`}>
+        {fields.map((f) => { const Tag = f.type === 'custom' ? 'div' : 'label'; return (
+          <Tag key={f.k} className={`f ${f.full ? 'full' : ''}`}>
             {f.label}{f.required && ' *'}
-            <Field f={f} value={v[f.k]} onChange={(x) => set(f.k, x)} />
+            <Field f={f} value={v[f.k]} onChange={(x) => set(f.k, x)} values={v} set={set} />
             {f.help && <span className="muted small" style={{ fontWeight: 400 }}>{f.help}</span>}
-          </label>
-        ))}
+          </Tag>
+        ) })}
         <div className="modal-actions full">
           <button type="button" onClick={onClose}>Cancel</button>
           <button className="primary" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
@@ -131,7 +131,8 @@ export function FormModal({ title, fields, initial = {}, onSubmit, onClose, subm
   )
 }
 
-export function Field({ f, value, onChange }) {
+export function Field({ f, value, onChange, values, set }) {
+  if (f.type === 'custom') return f.render({ value, onChange, values, set })
   const common = { value: value ?? '', required: f.required, placeholder: f.placeholder }
   if (f.type === 'select')
     return (

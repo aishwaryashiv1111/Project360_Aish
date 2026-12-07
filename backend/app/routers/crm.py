@@ -1,5 +1,7 @@
 import csv
+import difflib
 import io
+import re
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
@@ -42,6 +44,35 @@ def accounts(db: Session = Depends(get_db), user=Depends(current_user)):
     return out
 
 
+# ---------------- duplicate detection (used by the account lookup and on create)
+_SUFFIXES = r"\b(ltd|limited|plc|inc|incorporated|llc|llp|pvt|private|corp|corporation|co|company|group|gmbh|sa|ag|bv|fz|fzco|fze|the)\b"
+
+
+def normalise(name: str) -> str:
+    n = re.sub(r"[^a-z0-9 ]", " ", (name or "").lower().replace("&", " "))
+    n = re.sub(_SUFFIXES, " ", n)
+    return re.sub(r"\s+", " ", n).strip()
+
+
+def similar_accounts(db: Session, name: str, limit: int = 5) -> list[dict]:
+    target = normalise(name)
+    if not target:
+        return []
+    out = []
+    for a in db.query(Account):
+        n = normalise(a.name)
+        ratio = difflib.SequenceMatcher(None, target, n).ratio()
+        contains = len(target) >= 3 and (target in n.split() or n in target.split() or n.startswith(target) or target.startswith(n))
+        if n == target or ratio >= 0.8 or contains:
+            out.append({"id": a.id, "name": a.name, "country": a.country, "exact": n == target, "score": round(ratio, 2)})
+    return sorted(out, key=lambda x: (not x["exact"], -x["score"]))[:limit]
+
+
+@router.get("/accounts/similar")
+def accounts_similar(name: str, db: Session = Depends(get_db), user=Depends(current_user)):
+    return similar_accounts(db, name)
+
+
 @router.get("/accounts/{account_id}")
 def account(account_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
     a = get_or_404(db, Account, account_id)
@@ -54,8 +85,14 @@ def account(account_id: int, db: Session = Depends(get_db), user=Depends(current
 
 @router.post("/accounts")
 def create_account(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
-    if not data.get("name"):
+    if not (data.get("name") or "").strip():
         raise HTTPException(422, "name is required")
+    data["name"] = data["name"].strip()
+    dupes = [m for m in similar_accounts(db, data["name"]) if m["exact"]]
+    if dupes and not data.get("force"):
+        raise HTTPException(409, f"An account named '{dupes[0]['name']}' already exists. Use it, or confirm to create a separate account.")
+    if not data.get("account_head_id") and user.role == "sales":
+        data["account_head_id"] = user.id
     a = Account(**coerce(Account, data, ACCOUNT_FIELDS))
     db.add(a)
     db.flush()

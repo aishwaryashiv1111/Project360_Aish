@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fmt } from '../api'
 import { Badge, CURRENCIES, ENTITIES, FormModal, Table, opts, useAction, useLoad } from '../components/ui'
+import AccountPicker from '../components/AccountPicker'
 
 export function Projects() {
   const [rows, reload] = useLoad('/projects')
-  const [accounts] = useLoad('/crm/accounts')
+  const [accounts, reloadAccounts] = useLoad('/crm/accounts')
+  const [users] = useLoad('/users')
   const [show, setShow] = useState(false)
   const act = useAction()
   const nav = useNavigate()
@@ -23,7 +25,9 @@ export function Projects() {
         ]} />
       </div>
       {show && <FormModal title="New project" onClose={() => setShow(false)} initial={{ currency: 'GBP', entity_code: 'UK' }}
-        fields={[{ k: 'name', label: 'Name', required: true, full: true }, { k: 'account_id', label: 'Account', type: 'select', num: true, required: true, options: opts(accounts) },
+        fields={[{ k: 'name', label: 'Name', required: true, full: true }, { k: 'account_id', label: 'Account', required: true, full: true, type: 'custom', render: ({ value, onChange, set }) => (
+            <AccountPicker value={value} accounts={accounts} users={users} required onCreated={reloadAccounts}
+              onChange={(id, a) => { onChange(id); if (a?.entity_code) set('entity_code', a.entity_code) }} />) },
           { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES }, { k: 'entity_code', label: 'Billing entity', type: 'select', options: ENTITIES }]}
         onSubmit={async (v) => { const p = await act(() => api.post('/projects', v), 'Project created'); setShow(false); nav(`/projects/${p.id}`) }} />}
     </>

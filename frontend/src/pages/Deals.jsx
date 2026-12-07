@@ -2,16 +2,28 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, fmt } from '../api'
 import { Badge, CURRENCIES, FormModal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
+import AccountPicker from '../components/AccountPicker'
+
+const ENTITY_CURRENCY = { UK: 'GBP', US: 'USD', IN: 'INR', AE: 'AED' }
 
 const STAGES = ['Qualification', 'Needs Analysis', 'Proposal', 'Negotiation', 'Closed-Won', 'Closed-Lost']
 
-function dealFields(accounts, users, edit) {
+function dealFields(accounts, users, edit, reloadAccounts) {
   return [
     { k: 'name', label: 'Deal name', required: true, full: true },
-    { k: 'account_id', label: 'Account', type: 'select', num: true, required: true, options: opts(accounts) },
+    { k: 'account_id', label: 'Account', required: true, full: true, type: 'custom', help: 'Search existing clients; a new client can be created here',
+      render: ({ value, onChange, values, set }) => (
+        <AccountPicker value={value} accounts={accounts} users={users} required onCreated={reloadAccounts}
+          onChange={(id, a) => {
+            onChange(id)
+            if (a && !values.account_head_id && a.account_head_id) set('account_head_id', a.account_head_id)
+            if (a && !values._currency_touched && ENTITY_CURRENCY[a.entity_code]) set('currency', ENTITY_CURRENCY[a.entity_code])
+          }} />) },
     { k: 'deal_type', label: 'Type', type: 'select', options: [{ v: 'New', l: 'New' }, { v: 'Extension', l: 'Extension' }] },
     { k: 'amount', label: 'Value', type: 'number', required: true },
-    { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES },
+    { k: 'currency', label: 'Currency', type: 'custom', render: ({ value, onChange, set }) => (
+      <select value={value || ''} onChange={(e) => { onChange(e.target.value); set('_currency_touched', true) }}>
+        {CURRENCIES.map((c) => <option key={c.v} value={c.v}>{c.l}</option>)}</select>) },
     { k: 'expected_close', label: 'Expected close', type: 'date' },
     !edit && { k: 'stage', label: 'Stage', type: 'select', options: STAGES.slice(0, 4).map((s) => ({ v: s, l: s })) },
     { k: 'account_head_id', label: 'Account Head', type: 'select', num: true, options: opts(users), help: 'Defaults to the account’s head' },
@@ -23,7 +35,7 @@ function dealFields(accounts, users, edit) {
 export function Deals() {
   const [params] = useSearchParams()
   const [rows, reload] = useLoad('/crm/deals')
-  const [accounts] = useLoad('/crm/accounts')
+  const [accounts, reloadAccounts] = useLoad('/crm/accounts')
   const [users] = useLoad('/users')
   const [view, setView] = useState('Board')
   const [show, setShow] = useState(params.get('new') ? 'new' : null)
@@ -74,9 +86,9 @@ export function Deals() {
           ]} />
         </div>
       )}
-      {show === 'new' && <FormModal title="New deal" fields={dealFields(accounts, users)} onClose={() => setShow(null)}
+      {show === 'new' && <FormModal title="New deal" fields={dealFields(accounts, users, false, reloadAccounts)} onClose={() => setShow(null)}
         initial={{ currency: 'GBP', deal_type: 'New', stage: 'Qualification', account_id: params.get('new') ? Number(params.get('new')) : undefined }}
-        onSubmit={async (v) => { const d = await act(() => api.post('/crm/deals', v), 'Deal created'); setShow(null); nav(`/deals/${d.id}`) }} />}
+        onSubmit={async ({ _currency_touched, ...v }) => { if (!v.account_id) throw new Error('Choose or create an account'); const d = await act(() => api.post('/crm/deals', v), 'Deal created'); setShow(null); nav(`/deals/${d.id}`) }} />}
     </>
   )
 }
@@ -84,7 +96,7 @@ export function Deals() {
 export function DealDetail() {
   const { id } = useParams()
   const [d, reload] = useLoad(`/crm/deals/${id}`)
-  const [accounts] = useLoad('/crm/accounts')
+  const [accounts, reloadAccounts] = useLoad('/crm/accounts')
   const [users] = useLoad('/users')
   const [edit, setEdit] = useState(false)
   const [note, setNote] = useState('')
@@ -124,8 +136,8 @@ export function DealDetail() {
         </div>
         <Table rows={d.activities} cols={[{ h: 'When', r: (a) => fmt.date(a.created_at) }, { h: 'Type', r: (a) => <Badge s={a.kind} /> }, { h: 'Note', k: 'note' }, { h: 'By', r: (a) => a.user || 'System' }]} />
       </div>
-      {edit && <FormModal title="Edit deal" fields={dealFields(accounts, users, true)} initial={d} onClose={() => setEdit(false)}
-        onSubmit={async (v) => { await act(() => api.put(`/crm/deals/${id}`, v), 'Saved'); setEdit(false); reload() }} />}
+      {edit && <FormModal title="Edit deal" fields={dealFields(accounts, users, true, reloadAccounts)} initial={d} onClose={() => setEdit(false)}
+        onSubmit={async ({ _currency_touched, ...v }) => { await act(() => api.put(`/crm/deals/${id}`, v), 'Saved'); setEdit(false); reload() }} />}
     </>
   )
 }

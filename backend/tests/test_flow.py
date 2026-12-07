@@ -149,3 +149,20 @@ def test_zoho_crm_import(c):
     deals = {d["name"]: d for d in c.get("/api/crm/deals", headers=sales).json()}
     assert deals["Imported deal"]["stage"] == "Negotiation" and deals["Imported deal"]["amount"] == 12000
     assert deals["Old win"]["stage"] == "Closed-Won" and deals["Old win"]["intake_status"] is None  # historic: no handoff
+
+
+def test_account_lookup_and_duplicates(c):
+    sales = login(c, "accounthead")
+    # near-duplicates of the seeded "Vodafone UK" are suggested
+    names = [a["name"] for a in c.get("/api/crm/accounts/similar?name=Vodafone UK Ltd", headers=sales).json()]
+    assert "Vodafone UK" in names
+    assert "Vodafone UK" in [a["name"] for a in c.get("/api/crm/accounts/similar?name=vodafone", headers=sales).json()]
+    assert c.get("/api/crm/accounts/similar?name=Zephyr Logistics", headers=sales).json() == []
+    # exact duplicate (ignoring case and legal suffix) is blocked unless confirmed
+    r = c.post("/api/crm/accounts", json={"name": "vodafone uk limited"}, headers=sales)
+    assert r.status_code == 409 and "Vodafone UK" in r.json()["detail"]
+    assert c.post("/api/crm/accounts", json={"name": "Vodafone UK Ltd", "force": True}, headers=sales).status_code == 200
+    # a brand-new client is created with the creating Account Head as owner
+    me = c.get("/api/auth/me", headers=sales).json()
+    acc = c.post("/api/crm/accounts", json={"name": "Zephyr Logistics", "entity_code": "UK"}, headers=sales).json()
+    assert acc["account_head_id"] == me["id"]
