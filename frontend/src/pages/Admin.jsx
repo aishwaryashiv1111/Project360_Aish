@@ -51,7 +51,8 @@ export default function Admin() {
           { k: 'next_invoice_no', label: 'Next invoice number (only if no accounting system)', type: 'number' }, { k: 'payment_terms_days', label: 'Payment terms (days)', type: 'number' },
           { k: 'accounting_system', label: 'Accounting system', type: 'select', options: [{ v: 'zoho_books', l: 'Zoho Books' }, { v: 'xero', l: 'Xero' }, { v: 'none', l: 'None (Project 360 numbers)' }] },
           { k: 'accounting_tax_code', label: 'Tax code', help: 'Zoho Books tax_id, or Xero TaxType (e.g. OUTPUT2 = UK 20% VAT)' },
-          { k: 'accounting_account_code', label: 'Xero sales account code', placeholder: '200' }]} />}
+          { k: 'accounting_account_code', label: 'Xero sales account code', placeholder: '200' },
+          { k: 'accounting_org_id', label: 'Zoho Books organization id / Xero tenant id', placeholder: 'used for the nightly P&L pull' }]} />}
       {tab === 'FX rates' && <CrudTab path="/admin/fx-rates" title="FX rate"
         cols={[{ h: 'Currency', k: 'currency' }, { h: 'Rate to reporting currency', n: 1, k: 'rate_to_reporting' }, { h: 'Updated', r: (r) => fmt.date(r.created_at) }]}
         fields={[{ k: 'currency', label: 'Currency', required: true }, { k: 'rate_to_reporting', label: '1 unit = x GBP', type: 'number', required: true }]} />}
