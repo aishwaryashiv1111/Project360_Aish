@@ -20,16 +20,23 @@ def _inv_month(i: Invoice) -> str | None:
 
 
 def _actual_cost_rows(db: Session):
-    """Yield (project_id, month, cost_in_reporting_ccy, days) from timesheets."""
-    sows = {s.id: s for s in db.query(Sow).all()}
-    emps = {e.id: e for e in db.query(Employee).all()}
+    """Yield (project_id, month, cost_in_reporting_ccy, days) from timesheets. A day costs the person's monthly CTC / working
+    days where payroll cost is known, else the rate-card cost rate (contractors always use their day rate)."""
+    from .finance_service import Ctx
+    ctx = Ctx(db)
+    sows = ctx.sows
+    emps = {e.id: e for e in ctx.emps}
+    rate = {}
     for t in db.query(Timesheet).filter(Timesheet.sow_id.isnot(None)):
         sow = sows.get(t.sow_id)
         emp = emps.get(t.employee_id)
         if not sow or not emp:
             continue
+        m = month_of(t.work_date)
+        if (emp.id, m) not in rate:
+            rate[(emp.id, m)] = ctx.day_cost(emp, m)
         days = t.hours / settings.hours_per_day
-        yield sow.project_id, month_of(t.work_date), fx(db, days * emp.cost_rate_day, emp.cost_currency), days
+        yield sow.project_id, m, days * rate[(emp.id, m)], days
 
 
 def _forecast_rows(db: Session):
@@ -146,7 +153,9 @@ def pnl(db: Session, year: int | None = None) -> dict:
 
 def cost_breakdown(db: Session, months: set | None) -> list[dict]:
     """Delivery cost split by employee location (UK / India / ...) and employee vs contractor."""
-    emps = {e.id: e for e in db.query(Employee).all()}
+    from .finance_service import Ctx
+    ctx = Ctx(db)
+    emps = {e.id: e for e in ctx.emps}
     agg = defaultdict(lambda: {"days": 0.0, "cost": 0.0})
     for t in db.query(Timesheet).filter(Timesheet.sow_id.isnot(None)):
         if months and month_of(t.work_date) not in months:
@@ -157,7 +166,7 @@ def cost_breakdown(db: Session, months: set | None) -> list[dict]:
         days = t.hours / settings.hours_per_day
         k = (e.location or "Unknown", e.employment_type or "Employee")
         agg[k]["days"] += days
-        agg[k]["cost"] += fx(db, days * e.cost_rate_day, e.cost_currency)
+        agg[k]["cost"] += days * ctx.day_cost(e, month_of(t.work_date))
     return [{"location": k[0], "employment_type": k[1], "days": r2(v["days"]), "cost": r2(v["cost"])} for k, v in sorted(agg.items())]
 
 

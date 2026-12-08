@@ -22,7 +22,7 @@ admin = APIRouter(prefix="/admin", tags=["admin"])
 
 entities_router = crud_router(Entity, "/admin/entities", ["code", "name", "currency", "tax_name", "tax_rate", "invoice_prefix",
                                                           "next_invoice_no", "payment_terms_days", "accounting_system",
-                                                          "accounting_tax_code", "accounting_account_code"], ("finance",), ("code", "name"))
+                                                          "accounting_tax_code", "accounting_account_code", "accounting_org_id"], ("finance",), ("code", "name"))
 fx_router = crud_router(FxRate, "/admin/fx-rates", ["currency", "rate_to_reporting"], ("finance",), ("currency", "rate_to_reporting"))
 ratecard_router = crud_router(RateCard, "/rate-cards", ["role", "location", "currency", "bill_rate_day", "cost_rate_day"],
                               ("finance", "pmo"), ("role",), order=RateCard.role)
@@ -132,12 +132,32 @@ def sync_employees(db: Session = Depends(get_db), user=Depends(require("pmo"))):
         rows = zoho.people_fetch_employees()
     except zoho.ZohoError as e:
         raise HTTPException(502, str(e))
-    created = 0
+    from ..models import PayrollCost
+    from ..services.finance_service import monthly_ctc
+    created = ctc_updates = 0
+    month = date.today().strftime("%Y-%m")
     for r in rows:
-        if r.get("emp_code") and not db.query(Employee).filter(Employee.emp_code == r["emp_code"]).first():
-            db.add(Employee(**r))
+        ctc = r.pop("_ctc", None)
+        if not r.get("emp_code"):
+            continue
+        emp = db.query(Employee).filter(Employee.emp_code == r["emp_code"]).first()
+        if not emp:
+            emp = Employee(**r)
+            db.add(emp)
+            db.flush()
             created += 1
-    zoho.record_run(db, "zoho_people_employees", "success", {"fetched": len(rows), "created": created})
+        try:
+            ctc = float(str(ctc).replace(",", "")) if ctc not in (None, "") else None
+        except ValueError:
+            ctc = None
+        if ctc:  # monthly CTC from Zoho People: stored only when it changes, then carried forward
+            cur = monthly_ctc(db, emp, month)
+            if not cur or abs(cur[0] - ctc) > 0.5:
+                p = db.query(PayrollCost).filter(PayrollCost.employee_id == emp.id, PayrollCost.month == month).first() or PayrollCost(employee_id=emp.id, month=month)
+                p.ctc, p.currency, p.source = ctc, "INR" if (emp.location or "India") == "India" else "GBP", "zoho_people"
+                db.add(p)
+                ctc_updates += 1
+    zoho.record_run(db, "zoho_people_employees", "success", {"fetched": len(rows), "created": created, "ctc_updates": ctc_updates})
     db.commit()
     return {"mode": settings.zoho_mode, "fetched": len(rows), "created": created,
             "note": "Mock mode returns no employees; seed data is already loaded." if settings.zoho_mode != "live" else None}

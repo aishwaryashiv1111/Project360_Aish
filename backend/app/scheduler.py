@@ -1,4 +1,5 @@
-"""In-process scheduler: Zoho CRM sync, accounting payment sync and the daily exceptions digest.
+"""In-process scheduler: Zoho CRM sync, accounting payment sync, the daily exceptions digest, the nightly ledger pull and
+the monthly C-suite pack.
 Runs one background thread per app process; set SCHEDULER=off when running several replicas and use one worker."""
 import logging
 import threading
@@ -9,7 +10,7 @@ from .config import settings
 from .db import SessionLocal
 
 log = logging.getLogger("p360.scheduler")
-_state = {"crm": 0.0, "payments": 0.0, "digest": None, "started": False}
+_state = {"crm": 0.0, "payments": 0.0, "digest": None, "ledger": None, "pack": None, "started": False}
 
 
 def _job(name, fn):
@@ -37,6 +38,17 @@ def tick(now: float | None = None):
         _state["digest"] = date.today()
         from .services import exceptions
         _job("exceptions_digest", exceptions.send_digest)
+    if datetime.now().hour == settings.ledger_sync_hour and _state["ledger"] != date.today():
+        _state["ledger"] = date.today()
+        from .services import finance_service
+        _job("ledger_sync", lambda db: finance_service.sync_ledger(db))
+        if settings.zoho_mode == "live":  # employees and their monthly CTC from Zoho People
+            from .routers import platform
+            _job("zoho_people_employees", lambda db: platform.sync_employees(db=db, user=None))
+    if datetime.now().hour >= settings.digest_hour and _state["pack"] != date.today():
+        _state["pack"] = date.today()  # checked once a day; sends last month's pack on working day N (or the first day after)
+        from .services import pack_service
+        _job("csuite_pack", pack_service.due)
 
 
 def start():

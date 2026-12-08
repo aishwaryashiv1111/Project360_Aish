@@ -1,7 +1,7 @@
 """Project 360 data model. Works on PostgreSQL (production) and SQLite (tests)."""
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -53,6 +53,7 @@ class Entity(Model):
     accounting_system: Mapped[str | None] = mapped_column(String(20))  # zoho_books | xero | none
     accounting_tax_code: Mapped[str | None] = mapped_column(String(60))  # Books tax_id or Xero TaxType
     accounting_account_code: Mapped[str | None] = mapped_column(String(30))  # Xero sales account code
+    accounting_org_id: Mapped[str | None] = mapped_column(String(80))  # Zoho Books organization_id or Xero tenant id for this entity
 
 
 class FxRate(Model):
@@ -268,6 +269,7 @@ class Employee(Model):
     zoho_id: Mapped[str | None] = mapped_column(String(50))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     employment_type: Mapped[str | None] = mapped_column(String(20), default="Employee")  # Employee | Contractor
+    staff_category: Mapped[str | None] = mapped_column(String(20))  # Delivery | Support; empty = Delivery if ever rostered or billed
 
 
 class RosterEntry(Model):
@@ -513,3 +515,50 @@ class OAuthToken(Model):
     access_token: Mapped[str | None] = mapped_column(Text)
     refresh_token: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+# ---------------------------------------------------------------- C-suite financials
+class LedgerLine(Model):
+    """Profit-and-loss balance for one GL account, one entity, one month, from Zoho Books / Xero (or a Finance upload)."""
+    __tablename__ = "ledger_lines"
+    entity_code: Mapped[str] = mapped_column(String(10), index=True)
+    month: Mapped[str] = mapped_column(String(7), index=True)  # YYYY-MM
+    source: Mapped[str] = mapped_column(String(20))  # zoho_books | xero | upload | mock
+    account_code: Mapped[str] = mapped_column(String(80))
+    account_name: Mapped[str] = mapped_column(String(200))
+    account_type: Mapped[str | None] = mapped_column(String(60))  # section in the source P&L (Income, Cost of Sales, Expense, ...)
+    amount: Mapped[float] = mapped_column(Float, default=0)  # natural sign: income and expense both positive
+    currency: Mapped[str] = mapped_column(String(3))
+    synced_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class GlMap(Model):
+    """Finance's one-time choice of management-accounts category for a GL account (overrides the automatic guess)."""
+    __tablename__ = "gl_maps"
+    __table_args__ = (UniqueConstraint("account_code", "account_name"),)
+    account_code: Mapped[str] = mapped_column(String(80))
+    account_name: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(30))
+
+
+class PayrollCost(Model):
+    """Monthly cost to company (salary + employer costs) for one employee. Carries forward until the next figure."""
+    __tablename__ = "payroll_costs"
+    __table_args__ = (UniqueConstraint("employee_id", "month"),)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7))
+    ctc: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(3))
+    source: Mapped[str] = mapped_column(String(20), default="upload")  # upload | zoho_people | mock
+
+
+class ReportPack(Model):
+    """Monthly C-suite pack (PDF + Excel) as generated and emailed."""
+    __tablename__ = "report_packs"
+    month: Mapped[str] = mapped_column(String(7), index=True)
+    status: Mapped[str] = mapped_column(String(20))  # Sent | Generated | Failed
+    recipients: Mapped[list] = mapped_column(JSON, default=list)
+    detail: Mapped[str | None] = mapped_column(Text)
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary)
+    xlsx: Mapped[bytes | None] = mapped_column(LargeBinary)
+    trigger: Mapped[str] = mapped_column(String(20), default="schedule")  # schedule | manual

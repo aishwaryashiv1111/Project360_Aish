@@ -75,6 +75,12 @@ class Settings:
         self.smtp_password = os.getenv("SMTP_PASSWORD", "")
         self.smtp_from = os.getenv("SMTP_FROM", "project360@sandhata.com")
         self.app_url = os.getenv("APP_URL", "").rstrip("/")  # used for links in emails
+        # C-suite reporting: nightly P&L pull from Zoho Books / Xero, monthly pack emailed on working day N
+        self.ledger_sync_hour = int(os.getenv("LEDGER_SYNC_HOUR", "1"))  # local server hour
+        self.pack_working_day = int(os.getenv("PACK_WORKING_DAY", "3"))  # working day of the month the pack goes out
+        self.pack_recipients = [x.strip() for x in os.getenv("PACK_RECIPIENTS", "").split(",") if x.strip()]  # added to Management users
+        self.pipeline_spread_months = int(os.getenv("PIPELINE_SPREAD_MONTHS", "6"))  # a won deal's value is spread over N months
+        self.zoho_people_ctc_field = os.getenv("ZOHO_PEOPLE_CTC_FIELD", "")  # e.g. Monthly_CTC: read on employee sync
         # Single sign-on (OpenID Connect: Microsoft Entra ID, Google Workspace, ...)
         self.oidc_discovery_url = os.getenv("OIDC_DISCOVERY_URL", "")
         self.oidc_client_id = os.getenv("OIDC_CLIENT_ID", "")

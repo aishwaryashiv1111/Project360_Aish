@@ -379,6 +379,7 @@ def seed_target_reference(db: Session, demo: bool = True):
             for sl in SERVICE_LINES:
                 rev, cost = plan[sl]
                 db.add(Budget(year=year, month=m, service_line=sl, revenue=rev, cost=cost))
+    seed_finance_demo(db)
     from .models import PurchaseOrder, RateCard, Approval
     vf_po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == "ARIBA-PO-4500981234").first()
     if vf_po and not vf_po.valid_to:
@@ -391,3 +392,25 @@ def seed_target_reference(db: Session, demo: bool = True):
             qa.bill_rate_day = 210  # client asked for a discount on the extension: below the 230 rate card
             controls.check_rate(db, qa, lead)
     db.commit()
+
+
+def seed_finance_demo(db: Session):
+    """Demo CTC for staff (incl. a few support roles) and a ledger built by the mock accounting connector."""
+    from .models import Employee, LedgerLine, PayrollCost
+    if db.query(PayrollCost).first():
+        return
+    for code, name, desig, loc in [("SAN9001", "Nandini Iyer", "Finance Executive", "India"), ("SAN9002", "Suresh Babu", "HR Manager", "India"),
+                                   ("SAN9003", "Hannah Wright", "Head of Delivery", "UK")]:
+        if not db.query(Employee).filter(Employee.emp_code == code).first():
+            db.add(Employee(emp_code=code, name=name, designation=desig, location=loc, cost_rate_day=0, cost_currency="GBP",
+                            email=f"{code.lower()}@sandhata.com", employment_type="Employee", staff_category="Support"))
+    db.flush()
+    ctc = {"SAN1001": 260000, "SAN1002": 185000, "SAN1003": 115000, "SAN1004": 105000, "SAN1005": 160000, "SAN1006": 185000,
+           "SAN2001": 9800, "SAN9001": 60000, "SAN9002": 110000, "SAN9003": 7000}
+    for e in db.query(Employee).filter(Employee.emp_code.in_(list(ctc))):
+        db.add(PayrollCost(employee_id=e.id, month="2026-09", ctc=ctc[e.emp_code], currency="GBP" if e.location == "UK" else "INR", source="mock"))
+    db.flush()
+    from .config import settings
+    if settings.accounting_mode == "mock" and not db.query(LedgerLine).first():
+        from .services.finance_service import sync_ledger
+        sync_ledger(db, ["2026-09", "2026-10", "2026-11"])

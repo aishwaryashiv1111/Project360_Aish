@@ -14,13 +14,14 @@ import PurchaseOrders from './pages/PurchaseOrders'
 import Timesheets from './pages/Timesheets'
 import Invoices from './pages/Invoices'
 import Reports from './pages/Reports'
+import Executive from './pages/Executive'
 import Integrations from './pages/Integrations'
 import Admin from './pages/Admin'
 import { Conversations, FollowUps, Leaderboard, MyDay } from './pages/Sales'
 import { Approvals, Exceptions } from './pages/Controls'
 import { ProfileModal } from './components/Comms'
 
-// Sidebar: collapsible groups (Zoho style). Items: [path, label, count key, feature flag]
+// Sidebar: collapsible groups (Zoho style). Items: [path, label, count key, feature flag, roles]
 const NAV = [
   ['Home', [['/', 'Dashboard'], ['/exceptions', 'Exceptions', 'ex'], ['/approvals', 'Approvals', 'ap']]],
   ['Sales', [['/deals', 'Deals'], ['/accounts', 'Accounts']]],
@@ -29,7 +30,7 @@ const NAV = [
   ['PMO', [['/intakes', 'PMO inbox', 'intakes'], ['/projects', 'Projects'], ['/sows', 'SOWs'], ['/templates', 'SOW templates'],
     ['/purchase-orders', 'Purchase orders', 'pos']]],
   ['Delivery & Billing', [['/timesheets', 'Timesheets & recon'], ['/invoices', 'Invoicing']]],
-  ['Reports', [['/reports', 'Reports & P&L']]],
+  ['Reports', [['/executive', 'Executive reports', null, null, ['admin', 'management', 'finance']], ['/reports', 'Reports & P&L']]],
   ['Setup', [['/integrations', 'Integrations'], ['/admin', 'Admin']]],
 ]
 
@@ -45,9 +46,9 @@ function loadOpen() {
 }
 
 function SideNav({ counts }) {
-  const { cfg } = useApp()
+  const { cfg, user } = useApp()
   const loc = useLocation()
-  const groups = NAV.map(([g, items]) => [g, items.filter(([, , , f]) => !f || cfg.features?.[f])]).filter(([, items]) => items.length)
+  const groups = NAV.map(([g, items]) => [g, items.filter(([, , , f, roles]) => (!f || cfg.features?.[f]) && (!roles || roles.includes(user.role)))]).filter(([, items]) => items.length)
   const isActive = (to) => (to === '/' ? loc.pathname === '/' : loc.pathname === to || loc.pathname.startsWith(to + '/'))
   const current = groups.find(([, items]) => items.some(([to]) => isActive(to)))?.[0]
   const [open, setOpen] = useState(() => loadOpen() || { Home: true, Sales: true })
@@ -153,6 +154,7 @@ function Shell() {
                 <Route path="/timesheets" element={<Timesheets />} />
                 <Route path="/invoices" element={<Invoices />} />
                 <Route path="/reports" element={<Reports />} />
+                <Route path="/executive" element={<Executive />} />
                 <Route path="/integrations" element={<Integrations />} />
                 <Route path="/admin" element={<Admin />} />
                 <Route path="*" element={<Navigate to="/" />} />

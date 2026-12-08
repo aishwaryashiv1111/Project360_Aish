@@ -1,0 +1,5 @@
+entity,month,account_code,account_name,account_type,amount,currency
+AE,2026-11,4000,Consulting services income,Income,185000,AED
+AE,2026-11,5000,Salaries and employer costs,Expense,92000,AED
+AE,2026-11,6100,Office rent - Dubai,Expense,14000,AED
+AE,2026-11,6300,Travel - client sites,Expense,3500,AED

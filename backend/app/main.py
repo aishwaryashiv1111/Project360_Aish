@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from . import models  # noqa: F401  (register tables)
 from .config import settings
 from .db import Base, SessionLocal, engine, ensure_columns
-from .routers import auth, billing, crm, ops, platform, pmo, sales, sso, timesheets
+from .routers import auth, billing, crm, finance, ops, platform, pmo, sales, sso, timesheets
 from .services import controls, crm_service, sales_service, sow_service  # noqa: F401  (register event handlers)
 
 logging.basicConfig(level=logging.INFO)
@@ -21,7 +21,7 @@ for r in [auth.router, auth.users, crm.router, pmo.router, timesheets.router, ti
           timesheets.leaves_router, timesheets.roster_crud, timesheets.jobcode_crud, billing.router, platform.reports,
           platform.integrations, platform.admin, platform.entities_router, platform.fx_router, platform.ratecard_router,
           sales.router, sales.hooks,
-          ops.router, ops.hooks, ops.budgets_router, sso.router]:
+          ops.router, ops.hooks, ops.budgets_router, sso.router, finance.router]:
     app.include_router(r, prefix="/api")
 app.include_router(sales.rules_router, prefix="/api", dependencies=[Depends(sales.follow_ups_on)])
 app.include_router(sales.comms_router, prefix="/api")  # each route checks CONVERSATIONS=on

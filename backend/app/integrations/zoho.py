@@ -203,7 +203,8 @@ def people_fetch_employees() -> list[dict]:
             v = vals[0]
             out.append({"emp_code": v.get("EmployeeID"), "name": f"{v.get('FirstName', '')} {v.get('LastName', '')}".strip(),
                         "email": v.get("EmailID"), "designation": v.get("Designation"), "location": v.get("LocationName") or "India",
-                        "zoho_id": v.get("Zoho_ID")})
+                        "zoho_id": v.get("Zoho_ID"),
+                        **({"_ctc": v.get(settings.zoho_people_ctc_field)} if settings.zoho_people_ctc_field else {})})
     return out
 
 

@@ -232,3 +232,54 @@ def test_conversations_hidden_for_every_role(c):
     finally:
         settings.conversations = "on"
     assert c.get("/api/whatsapp/threads", headers=login(c, "accounthead")).status_code == 200
+
+
+def test_csuite_financials_from_ledger_and_ctc(c):
+    """Company P&L to EBITDA from the synced ledger, staff split by CTC, forecast, cash & people, and access rules."""
+    cfo, fin, sales = login(c, "cfo"), login(c, "finance"), login(c, "accounthead")
+    assert c.post("/api/finance/ledger/sync", json={"months": ["2026-09", "2026-10", "2026-11"]}, headers=fin).json()["entity_months"] >= 3
+    p = c.get("/api/finance/company-pnl?year=2026", headers=cfo).json()
+    sep = next(m for m in p["months"] if m["month"] == "2026-09")
+    assert sep["status"] == "Actual" and sep["revenue"] > 0 and sep["overheads"] > 0
+    assert abs(sep["ebitda"] - (sep["revenue"] - sep["direct_costs"] - sep["overheads"])) < 0.05
+    assert sep["support_staff"] > 0 and sep["delivery_staff"] > 0  # CTC splits the ledger's staff total
+    f = c.get("/api/finance/forecast", headers=cfo).json()
+    assert len(f["months"]) == 12 and f["run_rate"]["revenue_annualised"] > 0
+    cp = c.get("/api/finance/cash-people", headers=cfo).json()
+    assert cp["headcount_total"]["support"] >= 1 and "dso_days" in cp["receivables"]
+    assert c.get("/api/finance/company-pnl", headers=sales).status_code == 403
+    assert c.post("/api/finance/ledger/sync", headers=cfo).status_code == 403  # management reads, finance runs
+
+
+def test_ledger_upload_mapping_and_payroll(c):
+    import io
+    fin = login(c, "finance")
+    csv_ = b"entity,month,account_code,account_name,account_type,amount\nAE,2026-10,4000,Consulting income,Income,50000\nAE,2026-10,6100,Office rent Dubai,Expense,8000\nAE,2026-10,6900,Misc thing,Expense,1000\n"
+    r = c.post("/api/finance/ledger/upload", files={"file": ("l.csv", io.BytesIO(csv_), "text/csv")}, headers=fin).json()
+    assert r["lines"] == 3
+    accts = {a["account_name"]: a for a in c.get("/api/finance/gl-accounts", headers=fin).json()}
+    assert accts["Office rent Dubai"]["category"] == "premises" and accts["Misc thing"]["guessed"]
+    c.put("/api/finance/gl-accounts", json={"account_code": "6900", "account_name": "Misc thing", "category": "travel"}, headers=fin)
+    accts = {a["account_name"]: a for a in c.get("/api/finance/gl-accounts", headers=fin).json()}
+    assert accts["Misc thing"]["category"] == "travel" and not accts["Misc thing"]["guessed"]
+    ae = c.get("/api/finance/company-pnl?year=2026&entity=AE", headers=fin).json()
+    octo = next(m for m in ae["months"] if m["month"] == "2026-10")
+    assert octo["premises"] > 0 and octo["travel"] > 0
+    pay = c.post("/api/finance/payroll/upload", files={"file": ("p.csv", io.BytesIO(b"emp_code,month,ctc\nSAN1003,2026-11,120000\nNOPE,2026-11,1\n"), "text/csv")}, headers=fin).json()
+    assert pay["saved"] == 1 and pay["unknown_employees"] == ["NOPE"]
+
+
+def test_monthly_pack_generated_and_scheduled(c):
+    from app.services import pack_service
+    from app.db import SessionLocal
+    fin, cfo = login(c, "finance"), login(c, "cfo")
+    p = c.post("/api/finance/packs/2026-11", json={"send": True}, headers=fin).json()
+    assert p["status"] == "Generated" and "SMTP" in p["detail"]  # no SMTP in tests: kept for download
+    pdf = c.get(f"/api/finance/packs/{p['id']}/file.pdf", headers=cfo)
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    assert c.get(f"/api/finance/packs/{p['id']}/file.xlsx", headers=cfo).content[:2] == b"PK"
+    with SessionLocal() as db:
+        assert pack_service.due(db, date(2027, 1, 4))["skipped"] == "before pack day"  # working day 2
+        assert pack_service.due(db, date(2027, 1, 5))["month"] == "2026-12"
+        db.commit()
+        assert "already" in pack_service.due(db, date(2027, 1, 6))["skipped"]
