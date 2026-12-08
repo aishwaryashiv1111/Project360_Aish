@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fmt } from '../api'
-import { Badge, ENTITIES, FormModal, Modal, Table, opts, useAction, useLoad } from '../components/ui'
+import { Badge, ENTITIES, FormModal, Modal, Table, opts, useAction, useApp, useLoad } from '../components/ui'
 import { CallButton, WhatsAppButton } from '../components/Comms'
 
 const CONTACT_FIELDS = [{ k: 'name', label: 'Name', required: true }, { k: 'title', label: 'Title' }, { k: 'email', label: 'Email', type: 'email' },
@@ -26,12 +26,14 @@ export function Accounts() {
   const [show, setShow] = useState(null)
   const act = useAction()
   const nav = useNavigate()
+  const { cfg } = useApp()
+  const zoho = cfg.crm_source === 'zoho_crm'
   return (
     <>
       <div className="page-head">
-        <div><h1>Accounts</h1><p>Clients and prospects. Replaces Zoho CRM Accounts.</p></div>
-        <div className="row"><button onClick={() => setShow('import')}>Import from Zoho CRM</button>
-          <button className="primary" onClick={() => setShow('new')}>New account</button></div>
+        <div><h1>Accounts</h1><p>{zoho ? 'Clients and their contacts, mirrored from Zoho CRM (read-only). Billing entity and procurement details are kept here.' : 'Clients and prospects.'}</p></div>
+        <div className="row">{zoho ? <button onClick={async () => { await act(() => api.post('/integrations/zoho-crm/sync'), 'Synced from Zoho CRM'); reload() }}>Sync from Zoho CRM</button>
+          : <><button onClick={() => setShow('import')}>Import from Zoho CRM</button><button className="primary" onClick={() => setShow('new')}>New account</button></>}</div>
       </div>
       <div className="card flush">
         <Table rows={rows} onRow={(r) => nav(`/accounts/${r.id}`)} cols={[
@@ -81,13 +83,15 @@ export function AccountDetail() {
   const [users] = useLoad('/users')
   const [show, setShow] = useState(null)
   const act = useAction()
+  const { cfg } = useApp()
+  const zoho = cfg.crm_source === 'zoho_crm'
   if (!a) return <div className="empty">Loading…</div>
   return (
     <>
       <div className="page-head">
         <div><p><Link to="/accounts">Accounts</Link></p><h1>{a.name}</h1><p>{a.industry} · {a.country} · entity {a.entity_code}</p></div>
-        <div className="row"><button onClick={() => setShow('edit')}>Edit</button><button onClick={() => setShow('contact')}>Add contact</button>
-          <Link to={`/deals?new=${a.id}`}><button className="primary">New deal</button></Link></div>
+        <div className="row"><button onClick={() => setShow('edit')}>{zoho ? 'Billing settings' : 'Edit'}</button>
+          {!zoho && <><button onClick={() => setShow('contact')}>Add contact</button><Link to={`/deals?new=${a.id}`}><button className="primary">New deal</button></Link></>}</div>
       </div>
       <div className="grid g2">
         <div className="card flush"><h2>Deals</h2>
@@ -100,17 +104,19 @@ export function AccountDetail() {
           <Table rows={a.contacts} cols={[{ h: 'Name', r: (c) => <>{c.name}<div className="small muted">{c.title}</div></> }, { h: 'Phone / email', r: (c) => <>{c.phone || '—'}<div className="small muted">{c.email}</div></> },
             { h: 'Consent', r: (c) => <>{c.whatsapp_opt_in && <Badge s="WhatsApp opt-in" tone="teal" />} {c.do_not_record && <Badge s="No recording" tone="amber" />}</> },
             { h: '', r: (c) => <div className="row" style={{ justifyContent: 'flex-end' }}><CallButton contact={c} small /><WhatsAppButton contact={c} small />
-              <button className="sm" onClick={() => setShow(c)}>Edit</button>
-              <button className="sm danger" onClick={async () => { await act(() => api.del(`/crm/contacts/${c.id}`), 'Removed'); reload() }}>Remove</button></div> }]} /></div>
+              <button className="sm" onClick={() => setShow(c)}>{zoho ? 'Consent' : 'Edit'}</button>
+              {!zoho && <button className="sm danger" onClick={async () => { await act(() => api.del(`/crm/contacts/${c.id}`), 'Removed'); reload() }}>Remove</button>}</div> }]} /></div>
         <div className="card"><h2>Commercial setup</h2>
           <div className="meta"><div><span>Procurement</span><b>{a.procurement_system || '—'}</b></div><div><span>Website</span><b>{a.website || '—'}</b></div>
             <div><span>Zoho CRM id</span><b>{a.zoho_id || '—'}</b></div></div></div>
       </div>
-      {show === 'edit' && <FormModal title="Edit account" fields={accountFields(users)} initial={a} onClose={() => setShow(null)}
+      {show === 'edit' && <FormModal title={zoho ? 'Billing settings (Project 360 only)' : 'Edit account'} initial={a} onClose={() => setShow(null)}
+        fields={zoho ? accountFields(users).filter((f) => ['entity_code', 'procurement_system'].includes(f.k)) : accountFields(users)}
         onSubmit={async (v) => { await act(() => api.put(`/crm/accounts/${id}`, v), 'Saved'); setShow(null); reload() }} />}
       {show === 'contact' && <FormModal title="Add contact" onClose={() => setShow(null)} fields={CONTACT_FIELDS}
         onSubmit={async (v) => { await act(() => api.post('/crm/contacts', { ...v, account_id: a.id }), 'Contact added'); setShow(null); reload() }} />}
-      {show && typeof show === 'object' && <FormModal title={`Edit contact: ${show.name}`} initial={show} onClose={() => setShow(null)} fields={CONTACT_FIELDS}
+      {show && typeof show === 'object' && <FormModal title={zoho ? `Consent: ${show.name}` : `Edit contact: ${show.name}`} initial={show} onClose={() => setShow(null)}
+        fields={zoho ? CONTACT_FIELDS.filter((f) => ['whatsapp_opt_in', 'do_not_record'].includes(f.k)) : CONTACT_FIELDS}
         onSubmit={async (v) => { await act(() => api.put(`/crm/contacts/${show.id}`, v), 'Contact saved'); setShow(null); reload() }} />}
     </>
   )

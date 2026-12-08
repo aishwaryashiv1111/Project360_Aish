@@ -30,7 +30,7 @@ def test_zoho_crm_sync_hands_over_once_and_guards(c):
     assert len(zoho_intakes) == 2 and all(i["service_line"] for i in zoho_intakes)
     deal = next(d for d in c.get("/api/crm/deals", headers=sales).json() if d["crm_source"] == "zoho_crm")
     r = c.post(f"/api/crm/deals/{deal['id']}/stage", json={"stage": "Closed-Lost"}, headers=sales)
-    assert r.status_code == 400 and "Zoho CRM" in r.json()["detail"]
+    assert r.status_code == 409 and "Zoho CRM" in r.json()["detail"]
     settings.crm_source = "zoho_crm"
     try:
         acc = c.get("/api/crm/accounts", headers=sales).json()[0]
@@ -165,3 +165,29 @@ def test_production_config_and_headers(c):
         settings.environment = "development"
     h = c.get("/api/health").headers
     assert h["x-frame-options"] == "DENY" and "default-src 'self'" in h["content-security-policy"]
+
+
+def test_zoho_source_is_read_only(c):
+    """CRM_SOURCE=zoho_crm: deals, accounts and contacts are a read-only mirror; only Project 360 fields change."""
+    sales = login(c, "accounthead")
+    settings.crm_source = "zoho_crm"
+    try:
+        out = c.post("/api/integrations/zoho-crm/sync", headers=sales).json()
+        assert out["accounts"] >= 2 and out["contacts"] >= 2 and out["deals"] >= 3
+        deal = c.get("/api/crm/deals", headers=sales).json()[0]
+        assert c.put(f"/api/crm/deals/{deal['id']}", json={"amount": 1}, headers=sales).status_code == 409
+        assert c.post(f"/api/crm/deals/{deal['id']}/stage", json={"stage": "Proposal"}, headers=sales).status_code == 409
+        acc = next(a for a in c.get("/api/crm/accounts", headers=sales).json() if a["name"] == "Meridian Rail")
+        assert c.post("/api/crm/accounts", json={"name": "New Co"}, headers=sales).status_code == 409
+        r = c.put(f"/api/crm/accounts/{acc['id']}", json={"name": "Renamed", "entity_code": "IN"}, headers=sales).json()
+        assert r["name"] == "Meridian Rail" and r["entity_code"] == "IN"  # Zoho field ignored, local field kept
+        contact = c.get(f"/api/crm/accounts/{acc['id']}", headers=sales).json()["contacts"][0]
+        assert contact["phone"] == "+447700900401"
+        assert c.post("/api/crm/contacts", json={"account_id": acc["id"], "name": "x"}, headers=sales).status_code == 409
+        r = c.put(f"/api/crm/contacts/{contact['id']}", json={"name": "Changed", "whatsapp_opt_in": True}, headers=sales).json()
+        assert r["name"] == "Head of Digital" and r["whatsapp_opt_in"] is True
+        assert c.delete(f"/api/crm/contacts/{contact['id']}", headers=sales).status_code == 409
+        import io
+        assert c.post("/api/crm/import/zoho?kind=deals", files={"file": ("d.csv", io.BytesIO(b"a\n1"), "text/csv")}, headers=sales).status_code == 409
+    finally:
+        settings.crm_source = "project360"

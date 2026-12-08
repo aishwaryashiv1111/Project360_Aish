@@ -46,7 +46,8 @@ class Settings:
         self.admin_email = os.getenv("ADMIN_EMAIL", "")
         self.admin_password = os.getenv("ADMIN_PASSWORD", "")
         # CRM source of truth: project360 (built-in CRM) or zoho_crm (deals synced in from Zoho CRM)
-        self.crm_source = os.getenv("CRM_SOURCE", "project360")
+        self.crm_source = os.getenv("CRM_SOURCE", "zoho_crm")  # Zoho CRM is Sandhata's source of truth for deals
+        self.zoho_crm_web_url = os.getenv("ZOHO_CRM_WEB_URL", "").rstrip("/")  # e.g. https://crm.zoho.in/crm/org123456 (for "Open in Zoho CRM" links)
         self.zoho_crm_mode = os.getenv("ZOHO_CRM_MODE", "mock")  # mock | live
         self.zoho_crm_url = os.getenv("ZOHO_CRM_URL", "https://www.zohoapis.in").rstrip("/")
         self.zoho_crm_webhook_token = os.getenv("ZOHO_CRM_WEBHOOK_TOKEN", "")

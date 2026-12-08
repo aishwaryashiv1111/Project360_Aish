@@ -351,6 +351,17 @@ def seed_target_reference(db: Session, demo: bool = True):
         db.commit()
         return
 
+    from .config import settings
+    if settings.crm_source == "zoho_crm":  # demo: everything CRM-side reads as mirrored from Zoho CRM
+        from .models import Account, Contact
+        for acc in db.query(Account).filter(Account.zoho_id.is_(None)):
+            acc.zoho_id = f"zcrm_demo_acc_{acc.id}"
+        for c in db.query(Contact).filter(Contact.zoho_id.is_(None)):
+            c.zoho_id = f"zcrm_demo_con_{c.id}"
+        for d in db.query(Deal).filter(Deal.zoho_id.is_(None)):
+            d.zoho_id = f"zcrm_demo_deal_{d.id}"
+        for d in db.query(Deal).filter(Deal.crm_source != "zoho_crm"):
+            d.crm_source = "zoho_crm"
     lines = {"Vodafone UK": "Integration", "Northbridge Bank": "Integration", "Helios Energy": "Agentic Operations and Automation",
              "Arcadia Insurance": "Digital Transformation"}
     for p in db.query(Project).filter(Project.service_line.is_(None)):

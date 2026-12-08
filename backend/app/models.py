@@ -100,6 +100,7 @@ class Contact(Model):
     email: Mapped[str | None] = mapped_column(String(200))
     phone: Mapped[str | None] = mapped_column(String(50))
     title: Mapped[str | None] = mapped_column(String(100))
+    zoho_id: Mapped[str | None] = mapped_column(String(50))
     whatsapp_opt_in: Mapped[bool | None] = mapped_column(Boolean, default=False)  # consent to receive WhatsApp
     do_not_record: Mapped[bool | None] = mapped_column(Boolean, default=False)  # never record calls with this contact
     account = relationship("Account", back_populates="contacts")

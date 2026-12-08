@@ -29,7 +29,7 @@ def app_config(user=Depends(current_user)):
 
 # ------------------------------------------------------------------ Zoho CRM
 @router.post("/integrations/zoho-crm/sync")
-def crm_sync(db: Session = Depends(get_db), user=Depends(require("sales", "pmo"))):
+def crm_sync(db: Session = Depends(get_db), user=Depends(require("sales", "pmo", "management", "finance"))):
     try:
         out = zoho_crm.sync(db)
     except Exception as e:  # ZohoError / network

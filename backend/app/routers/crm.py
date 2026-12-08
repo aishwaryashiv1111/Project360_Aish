@@ -19,12 +19,19 @@ DEAL_FIELDS = ["name", "account_id", "deal_type", "amount", "currency", "expecte
                "client_requester", "description", "zoho_id", "service_line"]
 
 
-def _zoho_managed(deal: Deal | None = None):
+# When Zoho CRM is the source of truth, Project 360 holds a read-only mirror of accounts, contacts and deals.
+ACCOUNT_LOCAL_FIELDS = ["entity_code", "procurement_system"]  # not in Zoho CRM: owned here (Account Head = Zoho owner)
+CONTACT_LOCAL_FIELDS = ["whatsapp_opt_in", "do_not_record"]  # consent flags used by the dialer and WhatsApp
+
+
+def zoho_is_source() -> bool:
     from ..config import settings
-    if deal is not None and deal.crm_source == "zoho_crm":
-        raise HTTPException(400, "This deal is managed in Zoho CRM; change it there and it syncs here")
-    if deal is None and settings.crm_source == "zoho_crm":
-        raise HTTPException(409, "Deals are managed in Zoho CRM. Create the deal there; Closed-Won deals sync in automatically.")
+    return settings.crm_source == "zoho_crm"
+
+
+def _zoho_managed(deal: Deal | None = None):
+    if zoho_is_source() or (deal is not None and deal.crm_source == "zoho_crm"):
+        raise HTTPException(409, "Deals are managed in Zoho CRM and are read-only here. Make the change in Zoho CRM; it syncs in automatically.")
 CONTACT_FIELDS = ["account_id", "name", "email", "phone", "title", "whatsapp_opt_in", "do_not_record"]
 W = ("sales", "pmo")
 
@@ -35,6 +42,8 @@ def deal_dict(db: Session, d: Deal) -> dict:
     intake = db.query(PmoIntake).filter(PmoIntake.deal_id == d.id).first()
     out["intake_status"] = intake.status if intake else None
     out["project_id"] = intake.project_id if intake else None
+    from ..config import settings
+    out["zoho_url"] = f"{settings.zoho_crm_web_url}/tab/Potentials/{d.zoho_id}" if settings.zoho_crm_web_url and d.zoho_id else None
     return out
 
 
@@ -93,6 +102,8 @@ def account(account_id: int, db: Session = Depends(get_db), user=Depends(current
 
 @router.post("/accounts")
 def create_account(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    if zoho_is_source():
+        raise HTTPException(409, "Accounts come from Zoho CRM. Create the account there; it syncs in automatically.")
     if not (data.get("name") or "").strip():
         raise HTTPException(422, "name is required")
     data["name"] = data["name"].strip()
@@ -111,7 +122,7 @@ def create_account(data: dict = Body(...), db: Session = Depends(get_db), user=D
 
 @router.put("/accounts/{account_id}")
 def update_account(account_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
-    a = apply(get_or_404(db, Account, account_id), data, ACCOUNT_FIELDS)
+    a = apply(get_or_404(db, Account, account_id), data, ACCOUNT_LOCAL_FIELDS if zoho_is_source() else ACCOUNT_FIELDS)
     audit(db, user, "update", "Account", a.id)
     db.commit()
     return a.to_dict()
@@ -120,6 +131,8 @@ def update_account(account_id: int, data: dict = Body(...), db: Session = Depend
 # ---------------- contacts
 @router.post("/contacts")
 def create_contact(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    if zoho_is_source():
+        raise HTTPException(409, "Contacts come from Zoho CRM. Add the contact there; it syncs in automatically.")
     c = Contact(**coerce(Contact, data, CONTACT_FIELDS))
     db.add(c)
     db.commit()
@@ -128,13 +141,15 @@ def create_contact(data: dict = Body(...), db: Session = Depends(get_db), user=D
 
 @router.put("/contacts/{cid}")
 def update_contact(cid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
-    c = apply(get_or_404(db, Contact, cid), data, CONTACT_FIELDS)
+    c = apply(get_or_404(db, Contact, cid), data, CONTACT_LOCAL_FIELDS if zoho_is_source() else CONTACT_FIELDS)
     db.commit()
     return c.to_dict()
 
 
 @router.delete("/contacts/{cid}")
 def delete_contact(cid: int, db: Session = Depends(get_db), user=Depends(require(*W))):
+    if zoho_is_source():
+        raise HTTPException(409, "Contacts are managed in Zoho CRM")
     db.delete(get_or_404(db, Contact, cid))
     db.commit()
     return {"ok": True}
@@ -192,8 +207,7 @@ def create_deal(data: dict = Body(...), db: Session = Depends(get_db), user=Depe
 @router.put("/deals/{deal_id}")
 def update_deal(deal_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
     d = get_or_404(db, Deal, deal_id)
-    if d.crm_source == "zoho_crm":
-        data = {k: v for k, v in data.items() if k in ("service_line", "account_head_id", "client_requester")}  # local enrichment only
+    _zoho_managed(d)
     d = apply(d, data, DEAL_FIELDS)
     if data.get("stage") and data["stage"] != d.stage:
         crm_service.change_stage(db, d, data["stage"], user)
@@ -242,8 +256,10 @@ def _g(row: dict, *names):
 @router.post("/import/zoho")
 async def import_zoho(kind: str, file: UploadFile = File(...), trigger_handoff: bool = False,
                       db: Session = Depends(get_db), user=Depends(require("sales", "pmo"))):
-    """Import a Zoho CRM CSV export. kind = accounts | contacts | deals.
+    """Import a Zoho CRM CSV export (only when Project 360 is its own CRM). kind = accounts | contacts | deals.
     Historic Closed-Won deals do not create PMO intakes unless trigger_handoff=true."""
+    if zoho_is_source():
+        raise HTTPException(409, "Zoho CRM is the source of truth: data syncs in through the API, so CSV import is switched off")
     text = (await file.read()).decode("utf-8-sig", errors="replace")
     rows = list(csv.DictReader(io.StringIO(text)))
     created = updated = skipped = 0

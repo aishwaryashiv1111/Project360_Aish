@@ -8,7 +8,8 @@ import { ENTITIES, useApp } from './ui'
  * with a duplicate check ("Did you mean ...?") before anything is created.
  */
 export default function AccountPicker({ value, accounts, users, onChange, onCreated, required }) {
-  const { user } = useApp()
+  const { user, cfg } = useApp()
+  const zoho = cfg?.crm_source === 'zoho_crm'
   const selected = useMemo(() => (accounts || []).find((a) => a.id === value), [accounts, value])
   const [text, setText] = useState(selected?.name || '')
   const [open, setOpen] = useState(false)
@@ -29,7 +30,7 @@ export default function AccountPicker({ value, accounts, users, onChange, onCrea
   const q = text.trim().toLowerCase()
   const matches = (accounts || []).filter((a) => !q || a.name.toLowerCase().includes(q) || (a.country || '').toLowerCase().includes(q)).slice(0, 8)
   const exact = (accounts || []).some((a) => a.name.toLowerCase() === q)
-  const options = [...matches.map((a) => ({ kind: 'acc', a })), ...(!exact ? [{ kind: 'new' }] : [])]
+  const options = [...matches.map((a) => ({ kind: 'acc', a })), ...(!exact && !zoho ? [{ kind: 'new' }] : [])]
 
   const pick = (a) => { onChange(a.id, a); setText(a.name); setOpen(false); setCreating(null) }
 
@@ -70,7 +71,7 @@ export default function AccountPicker({ value, accounts, users, onChange, onCrea
         onChange={(e) => { setText(e.target.value); setOpen(true); setHi(0); setCreating(null); setError(null); if (value) onChange(null, null) }} />
       {open && !creating && (
         <div className="acc-menu">
-          {matches.length === 0 && q && <div className="acc-empty">No account matches “{text.trim()}”.</div>}
+          {matches.length === 0 && q && <div className="acc-empty">No account matches “{text.trim()}”.{zoho && ' Accounts come from Zoho CRM: add it there and sync.'}</div>}
           {options.map((o, i) => o.kind === 'acc' ? (
             <div key={o.a.id} className={`acc-opt ${i === hi ? 'hi' : ''}`} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(o.a) }}>
               <b>{o.a.name}</b><span className="muted small">{[o.a.industry, o.a.country].filter(Boolean).join(' · ')}</span>
