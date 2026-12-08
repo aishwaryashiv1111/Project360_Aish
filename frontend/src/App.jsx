@@ -24,7 +24,7 @@ import { ProfileModal } from './components/Comms'
 const NAV = [
   ['Home', [['/', 'Dashboard'], ['/exceptions', 'Exceptions', 'ex'], ['/approvals', 'Approvals', 'ap']]],
   ['Sales', [['/deals', 'Deals'], ['/accounts', 'Accounts']]],
-  ['Activities', [['/my-day', 'My day', 'today'], ['/conversations', 'Conversations', 'wa'], ['/follow-ups', 'Follow-ups', null, 'follow_ups'],
+  ['Activities', [['/my-day', 'My day', 'today'], ['/conversations', 'Conversations', 'wa', 'conversations'], ['/follow-ups', 'Follow-ups', null, 'follow_ups'],
     ['/leaderboard', 'Leaderboard']]],
   ['PMO', [['/intakes', 'PMO inbox', 'intakes'], ['/projects', 'Projects'], ['/sows', 'SOWs'], ['/templates', 'SOW templates'],
     ['/purchase-orders', 'Purchase orders', 'pos']]],
@@ -103,11 +103,12 @@ function Shell() {
   const loc = useLocation()
   const { user, setUser, cfg } = useApp()
   const fuOn = !!cfg.features?.follow_ups
+  const convOn = !!cfg.features?.conversations
   const [menu, setMenu] = useState(false)
   const [profile, setProfile] = useState(false)
   useEffect(() => { setMenu(false) }, [loc.pathname])
   useEffect(() => {
-    const load = () => Promise.all([api.get('/pmo/intakes'), api.get('/purchase-orders'), api.get('/my-day'), api.get('/whatsapp/threads'), api.get('/exceptions'), api.get('/approvals')]).then(([i, p, d, w, ex, ap]) =>
+    const load = () => Promise.all([api.get('/pmo/intakes'), api.get('/purchase-orders'), api.get('/my-day'), convOn ? api.get('/whatsapp/threads') : [], api.get('/exceptions'), api.get('/approvals')]).then(([i, p, d, w, ex, ap]) =>
       setCounts({ intakes: i.filter((x) => x.status === 'New').length, pos: p.filter((x) => x.overdue_follow_up).length,
         ex: ex.summary.high, ap: ap.filter((a) => a.can_decide).length,
         today: (d.follow_ups || []).filter((f) => f.bucket !== 'Upcoming').length, wa: w.filter((t) => t.awaiting_reply).length }))
@@ -115,7 +116,7 @@ function Shell() {
     load()
     const t = setInterval(load, 60000)
     return () => clearInterval(t)
-  }, [])
+  }, [convOn])
   return (
         <div className={`shell ${menu ? 'menu-open' : ''}`}>
           <nav className="nav">
@@ -134,7 +135,7 @@ function Shell() {
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/my-day" element={<MyDay />} />
                 <Route path="/leaderboard" element={<Leaderboard />} />
-                <Route path="/conversations" element={<Conversations />} />
+                {convOn && <Route path="/conversations" element={<Conversations />} />}
                 {fuOn && <Route path="/follow-ups" element={<FollowUps />} />}
                 <Route path="/exceptions" element={<Exceptions />} />
                 <Route path="/approvals" element={<Approvals />} />
@@ -160,7 +161,7 @@ function Shell() {
           </div>
           <div className="nav-scrim" onClick={() => setMenu(false)} />
           <nav className="tabbar">
-            {[['/my-day', '☀', 'My day', 'today'], ['/deals', '◆', 'Deals'], ['/conversations', '💬', 'Chats', 'wa'], ['/leaderboard', '🏆', 'Board']].map(([to, i, l, c]) => (
+            {[['/my-day', '☀', 'My day', 'today'], ['/deals', '◆', 'Deals'], ...(convOn ? [['/conversations', '💬', 'Chats', 'wa']] : []), ['/leaderboard', '🏆', 'Board']].map(([to, i, l, c]) => (
               <NavLink key={to} to={to}><span className="ti">{i}{c && counts[c] > 0 && <em>{counts[c]}</em>}</span>{l}</NavLink>))}
             <button onClick={() => setMenu(true)}><span className="ti">☰</span>More</button>
           </nav>

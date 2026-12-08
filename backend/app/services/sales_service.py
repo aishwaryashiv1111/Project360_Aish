@@ -17,8 +17,11 @@ def deal_owner(deal: Deal) -> int | None:
 
 
 def points() -> dict:
-    """Activity points; follow-ups score only while follow-ups are switched on."""
-    return {k: v for k, v in ACTIVITY_POINTS.items() if k != "follow_ups_done" or settings.follow_ups_enabled}
+    """Activity points; follow-ups score only while follow-ups are on, calls and WhatsApp only while conversations are on."""
+    off = set() if settings.follow_ups_enabled else {"follow_ups_done"}
+    if not settings.conversations_enabled:
+        off |= {"calls", "whatsapp"}
+    return {k: v for k, v in ACTIVITY_POINTS.items() if k not in off}
 
 
 def create_follow_up(db: Session, *, title: str, owner_id: int, due_at: datetime, channel: str = "Call",

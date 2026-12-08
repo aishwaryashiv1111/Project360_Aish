@@ -50,6 +50,8 @@ class Settings:
         # Follow-ups (tasks, cadence rules): off while Zoho CRM owns the CRM, so tasks live in one place only.
         # FOLLOW_UPS=auto (default) | on | off
         self.follow_ups = os.getenv("FOLLOW_UPS", "auto").lower()
+        # Conversations (WhatsApp inbox, click-to-call, call log and recordings): hidden for every role unless CONVERSATIONS=on.
+        self.conversations = os.getenv("CONVERSATIONS", "off").lower()
         self.zoho_crm_web_url = os.getenv("ZOHO_CRM_WEB_URL", "").rstrip("/")  # e.g. https://crm.zoho.in/crm/org123456 (for "Open in Zoho CRM" links)
         self.zoho_crm_mode = os.getenv("ZOHO_CRM_MODE", "mock")  # mock | live
         self.zoho_crm_url = os.getenv("ZOHO_CRM_URL", "https://www.zohoapis.in").rstrip("/")
@@ -86,6 +88,10 @@ class Settings:
         if self.follow_ups in ("on", "off"):
             return self.follow_ups == "on"
         return self.crm_source != "zoho_crm"
+
+    @property
+    def conversations_enabled(self) -> bool:
+        return self.conversations == "on"
 
 
 settings = Settings()

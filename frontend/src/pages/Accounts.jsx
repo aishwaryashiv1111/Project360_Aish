@@ -85,6 +85,8 @@ export function AccountDetail() {
   const act = useAction()
   const { cfg } = useApp()
   const zoho = cfg.crm_source === 'zoho_crm'
+  const convOn = !!cfg.features?.conversations
+  const contactFields = convOn ? CONTACT_FIELDS : CONTACT_FIELDS.filter((f) => !['whatsapp_opt_in', 'do_not_record'].includes(f.k))
   if (!a) return <div className="empty">Loading…</div>
   return (
     <>
@@ -102,9 +104,9 @@ export function AccountDetail() {
             { h: 'Status', r: (p) => <Badge s={p.status} /> }]} /></div>
         <div className="card flush"><h2>Contacts</h2>
           <Table rows={a.contacts} cols={[{ h: 'Name', r: (c) => <>{c.name}<div className="small muted">{c.title}</div></> }, { h: 'Phone / email', r: (c) => <>{c.phone || '—'}<div className="small muted">{c.email}</div></> },
-            { h: 'Consent', r: (c) => <>{c.whatsapp_opt_in && <Badge s="WhatsApp opt-in" tone="teal" />} {c.do_not_record && <Badge s="No recording" tone="amber" />}</> },
-            { h: '', r: (c) => <div className="row" style={{ justifyContent: 'flex-end' }}><CallButton contact={c} small /><WhatsAppButton contact={c} small />
-              <button className="sm" onClick={() => setShow(c)}>{zoho ? 'Consent' : 'Edit'}</button>
+            ...(convOn ? [{ h: 'Consent', r: (c) => <>{c.whatsapp_opt_in && <Badge s="WhatsApp opt-in" tone="teal" />} {c.do_not_record && <Badge s="No recording" tone="amber" />}</> }] : []),
+            { h: '', r: (c) => <div className="row" style={{ justifyContent: 'flex-end' }}>{convOn && <><CallButton contact={c} small /><WhatsAppButton contact={c} small /></>}
+              {(!zoho || convOn) && <button className="sm" onClick={() => setShow(c)}>{zoho ? 'Consent' : 'Edit'}</button>}
               {!zoho && <button className="sm danger" onClick={async () => { await act(() => api.del(`/crm/contacts/${c.id}`), 'Removed'); reload() }}>Remove</button>}</div> }]} /></div>
         <div className="card"><h2>Commercial setup</h2>
           <div className="meta"><div><span>Procurement</span><b>{a.procurement_system || '—'}</b></div><div><span>Website</span><b>{a.website || '—'}</b></div>
@@ -113,10 +115,10 @@ export function AccountDetail() {
       {show === 'edit' && <FormModal title={zoho ? 'Billing settings (Project 360 only)' : 'Edit account'} initial={a} onClose={() => setShow(null)}
         fields={zoho ? accountFields(users).filter((f) => ['entity_code', 'procurement_system'].includes(f.k)) : accountFields(users)}
         onSubmit={async (v) => { await act(() => api.put(`/crm/accounts/${id}`, v), 'Saved'); setShow(null); reload() }} />}
-      {show === 'contact' && <FormModal title="Add contact" onClose={() => setShow(null)} fields={CONTACT_FIELDS}
+      {show === 'contact' && <FormModal title="Add contact" onClose={() => setShow(null)} fields={contactFields}
         onSubmit={async (v) => { await act(() => api.post('/crm/contacts', { ...v, account_id: a.id }), 'Contact added'); setShow(null); reload() }} />}
       {show && typeof show === 'object' && <FormModal title={zoho ? `Consent: ${show.name}` : `Edit contact: ${show.name}`} initial={show} onClose={() => setShow(null)}
-        fields={zoho ? CONTACT_FIELDS.filter((f) => ['whatsapp_opt_in', 'do_not_record'].includes(f.k)) : CONTACT_FIELDS}
+        fields={zoho ? CONTACT_FIELDS.filter((f) => ['whatsapp_opt_in', 'do_not_record'].includes(f.k)) : contactFields}
         onSubmit={async (v) => { await act(() => api.put(`/crm/contacts/${show.id}`, v), 'Contact saved'); setShow(null); reload() }} />}
     </>
   )

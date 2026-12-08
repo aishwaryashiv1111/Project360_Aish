@@ -120,7 +120,8 @@ export function DealDetail() {
   const { cfg } = useApp()
   const fuOn = !!cfg.features?.follow_ups
   const [fus, reloadFus] = useLoad(fuOn ? `/follow-ups?deal_id=${id}&status=Open` : null)
-  const [comms, reloadComms] = useLoad(`/communications?deal_id=${id}`)
+  const convOn = !!cfg.features?.conversations
+  const [comms, reloadComms] = useLoad(convOn ? `/communications?deal_id=${id}` : null)
   const act = useAction()
   if (!d) return <div className="empty">Loading…</div>
   const readOnly = cfg.crm_source === 'zoho_crm' || d.crm_source === 'zoho_crm'
@@ -159,9 +160,9 @@ export function DealDetail() {
           <h2>Contacts</h2>
           <Table rows={contacts?.contacts} empty="No contacts on this account. Add them on the account page." cols={[
             { h: 'Contact', r: (c) => <>{c.name}<div className="small muted">{c.title} · {c.phone || 'no phone'}</div></> },
-            { h: '', r: (c) => <div className="row" style={{ justifyContent: 'flex-end' }}>
+            ...(convOn ? [{ h: '', r: (c) => <div className="row" style={{ justifyContent: 'flex-end' }}>
               <CallButton contact={c} dealId={d.id} small onDone={() => { reload(); reloadComms() }} />
-              <WhatsAppButton contact={c} dealId={d.id} small onDone={() => { reload(); reloadComms() }} /></div> }]} />
+              <WhatsAppButton contact={c} dealId={d.id} small onDone={() => { reload(); reloadComms() }} /></div> }] : [])]} />
         </div>
         {fuOn && <div className="card">
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}><h2 style={{ margin: 0 }}>Follow-ups</h2>
@@ -172,7 +173,7 @@ export function DealDetail() {
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <h2>Activity</h2>
-        {readOnly && <p className="muted small">Meetings, notes and tasks are logged in Zoho CRM. Calls and WhatsApp made from Project 360 appear here.</p>}
+        {readOnly && <p className="muted small">Meetings, notes and tasks are logged in Zoho CRM.</p>}
         {!readOnly && <div className="row" style={{ marginBottom: 12 }}>
           <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ width: 130 }}>{['Note', 'Meeting', 'Call', 'Email'].map((k) => <option key={k}>{k}</option>)}</select>
           <input placeholder="Log a meeting, call, email or note…" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} />
@@ -180,7 +181,7 @@ export function DealDetail() {
         </div>}
         <Table rows={d.activities} cols={[{ h: 'When', r: (a) => fmt.date(a.created_at) }, { h: 'Type', r: (a) => <Badge s={a.kind} /> }, { h: 'Note', k: 'note' }, { h: 'By', r: (a) => a.user || 'System' }]} />
       </div>
-      <div className="card flush"><h2>Calls and WhatsApp</h2><CommsTable rows={comms} /></div>
+      {convOn && <div className="card flush"><h2>Calls and WhatsApp</h2><CommsTable rows={comms} /></div>}
       {fuOn && fu && <FollowUpForm initial={{ deal_id: d.id, account_id: d.account_id, title: `Follow up: ${d.name}` }} contacts={contacts?.contacts}
         onClose={() => setFu(false)} onSaved={reloadFus} />}
       {edit && !readOnly && <FormModal title="Edit deal" fields={dealFields(accounts, users, true, reloadAccounts, cfg.service_lines)} initial={d} onClose={() => setEdit(false)}

@@ -15,8 +15,17 @@ from ..services import events, sales_service
 from ..services.common import get_or_404, parse_date
 from .crud import crud_router
 
+
+
+def conversations_on():
+    """WhatsApp and calls are switched off for every role unless CONVERSATIONS=on."""
+    if not settings.conversations_enabled:
+        raise HTTPException(404, "Conversations (WhatsApp and calls) are switched off.")
+
+
 router = APIRouter(tags=["sales"])
-hooks = APIRouter(prefix="/webhooks", tags=["provider webhooks"])  # no login: providers call these
+comms_router = APIRouter(tags=["sales"], dependencies=[Depends(conversations_on)])  # calls, WhatsApp, call log
+hooks = APIRouter(prefix="/webhooks", tags=["provider webhooks"], dependencies=[Depends(conversations_on)])  # no login: providers call these
 CALLERS = ("sales", "pmo", "finance")
 
 templates_router = crud_router(WhatsAppTemplate, "/whatsapp/templates", ["name", "language", "body", "params", "active"],
@@ -79,7 +88,7 @@ def _apply_call_result(db: Session, c: Communication, res: dict):
 
 
 # ================================================================ 1-click dialer
-@router.post("/calls")
+@comms_router.post("/calls")
 def start_call(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     contact = get_or_404(db, Contact, int(data["contact_id"])) if data.get("contact_id") else None
     number = (contact.phone if contact else None) or data.get("phone")
@@ -109,7 +118,7 @@ def start_call(data: dict = Body(...), db: Session = Depends(get_db), user=Depen
     return comm_dict(db, c)
 
 
-@router.post("/calls/{cid}/refresh")
+@comms_router.post("/calls/{cid}/refresh")
 def refresh_call(cid: int, db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     """Poll Exotel for the final status (useful when the callback URL isn't publicly reachable, e.g. a private Codespace)."""
     c = get_or_404(db, Communication, cid)
@@ -120,7 +129,7 @@ def refresh_call(cid: int, db: Session = Depends(get_db), user=Depends(require(*
     return comm_dict(db, c)
 
 
-@router.post("/calls/{cid}/outcome")
+@comms_router.post("/calls/{cid}/outcome")
 def call_outcome(cid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     c = get_or_404(db, Communication, cid)
     c.outcome, c.notes = data.get("outcome"), data.get("notes")
@@ -138,7 +147,7 @@ def call_outcome(cid: int, data: dict = Body(...), db: Session = Depends(get_db)
     return {**comm_dict(db, c), "follow_up_id": fu.id if fu else None}
 
 
-@router.get("/calls/{cid}/recording")
+@comms_router.get("/calls/{cid}/recording")
 def recording(cid: int, db: Session = Depends(get_db), user=Depends(current_user)):
     c = get_or_404(db, Communication, cid)
     if user.role not in ("admin", "management") and c.user_id != user.id:
@@ -154,7 +163,7 @@ def recording(cid: int, db: Session = Depends(get_db), user=Depends(current_user
     return Response(content, media_type=ctype, headers={"Cache-Control": "private, no-store"})
 
 
-@router.get("/communications")
+@comms_router.get("/communications")
 def communications(channel: str | None = None, deal_id: int | None = None, contact_id: int | None = None, mine: bool = False,
                    limit: int = 100, db: Session = Depends(get_db), user=Depends(current_user)):
     q = db.query(Communication)
@@ -177,7 +186,7 @@ def _window_open(db: Session, contact: Contact) -> bool:
     return bool(last_in and last_in.created_at > datetime.utcnow() - timedelta(hours=24))
 
 
-@router.get("/whatsapp/threads")
+@comms_router.get("/whatsapp/threads")
 def wa_threads(db: Session = Depends(get_db), user=Depends(current_user)):
     latest: dict = {}
     for c in db.query(Communication).filter(Communication.channel == "whatsapp").order_by(Communication.id.desc()).limit(2000):
@@ -197,7 +206,7 @@ def wa_threads(db: Session = Depends(get_db), user=Depends(current_user)):
     return out
 
 
-@router.get("/whatsapp/thread/{contact_id}")
+@comms_router.get("/whatsapp/thread/{contact_id}")
 def wa_thread(contact_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
     contact = get_or_404(db, Contact, contact_id)
     names = _names(db)
@@ -206,7 +215,7 @@ def wa_thread(contact_id: int, db: Session = Depends(get_db), user=Depends(curre
             "mode": settings.whatsapp_mode, "messages": [comm_dict(db, m, names) for m in msgs]}
 
 
-@router.post("/whatsapp/send")
+@comms_router.post("/whatsapp/send")
 def wa_send(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     contact = get_or_404(db, Contact, int(data.get("contact_id") or 0))
     if not contact.phone:
@@ -266,7 +275,7 @@ def _ingest_inbound(db: Session, msg: dict) -> Communication:
     return c
 
 
-@router.post("/whatsapp/simulate-inbound")
+@comms_router.post("/whatsapp/simulate-inbound")
 def wa_simulate(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     """Mock mode only: pretend the client replied, to try the 24-hour window and inbox."""
     if comms.whatsapp_live():
@@ -408,7 +417,7 @@ def my_day(db: Session = Depends(get_db), user=Depends(current_user)):
     fus = [] if not settings.follow_ups_enabled else db.query(FollowUp).filter(FollowUp.owner_id == user.id, FollowUp.status == "Open", FollowUp.due_at <= today_end + timedelta(days=7)).order_by(FollowUp.due_at).all()
     lb = sales_service.leaderboard(db, "month")
     me = next((r for r in lb["activity"] if r["user_id"] == user.id), None)
-    recent = db.query(Communication).filter(Communication.user_id == user.id).order_by(Communication.id.desc()).limit(8).all()
+    recent = [] if not settings.conversations_enabled else db.query(Communication).filter(Communication.user_id == user.id).order_by(Communication.id.desc()).limit(8).all()
     return {"follow_ups": [fu_dict(db, f, names) for f in fus], "me": me, "team_size": len(lb["activity"]),
             "recent": [comm_dict(db, c, names) for c in recent],
             "modes": {"telephony": settings.telephony_mode, "whatsapp": settings.whatsapp_mode, "recording": settings.call_recording},

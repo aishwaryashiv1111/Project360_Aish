@@ -7,13 +7,13 @@ export default function Integrations() {
   const [s, reload] = useLoad('/integrations/status')
   const [events] = useLoad('/integrations/events?limit=150')
   const [tab, setTab] = useState('CRM & accounting')
-  const { user } = useApp()
+  const { user, cfg } = useApp()
   if (!s) return <div className="empty">Loading…</div>
   return (
     <>
       <div className="page-head"><div><h1>Integrations</h1><p>How Project 360 talks to Zoho People, Zoho Analytics and any other system.</p></div></div>
-      <Tabs tabs={['CRM & accounting', 'Zoho', 'Calls & WhatsApp', 'Event log', ...(user.role === 'admin' ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
-      {tab === 'Calls & WhatsApp' && <CommsSetup s={s} />}
+      <Tabs tabs={['CRM & accounting', 'Zoho', ...(cfg.features?.conversations ? ['Calls & WhatsApp'] : []), 'Event log', ...(user.role === 'admin' ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
+      {tab === 'Calls & WhatsApp' && cfg.features?.conversations && <CommsSetup s={s} />}
       {tab === 'CRM & accounting' && <CoreSetup reload={reload} />}
       {tab === 'Zoho' && (
         <>

@@ -20,10 +20,12 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_me
 for r in [auth.router, auth.users, crm.router, pmo.router, timesheets.router, timesheets.employees_router, timesheets.holidays_router,
           timesheets.leaves_router, timesheets.roster_crud, timesheets.jobcode_crud, billing.router, platform.reports,
           platform.integrations, platform.admin, platform.entities_router, platform.fx_router, platform.ratecard_router,
-          sales.router, sales.hooks, sales.templates_router,
+          sales.router, sales.hooks,
           ops.router, ops.hooks, ops.budgets_router, sso.router]:
     app.include_router(r, prefix="/api")
 app.include_router(sales.rules_router, prefix="/api", dependencies=[Depends(sales.follow_ups_on)])
+app.include_router(sales.comms_router, prefix="/api")  # each route checks CONVERSATIONS=on
+app.include_router(sales.templates_router, prefix="/api", dependencies=[Depends(sales.conversations_on)])
 
 
 def check_production_config():

@@ -17,6 +17,8 @@ export function CallButton({ contact, dealId, small, onDone, label = 'Call' }) {
   const [call, setCall] = useState(null)
   const [busy, setBusy] = useState(false)
   const act = useAction()
+  const { cfg } = useApp()
+  if (!cfg.features?.conversations) return null  // calls and WhatsApp are switched off for every role
   if (!contact?.phone) return <button className={small ? 'sm' : ''} disabled title="No phone number on this contact">📞 {label}</button>
   const start = async () => {
     setBusy(true)
@@ -102,6 +104,8 @@ export function RecordingPlayer({ id }) {
 // ---------------------------------------------------------------- WhatsApp
 export function WhatsAppButton({ contact, dealId, small, label = 'WhatsApp', onDone }) {
   const [open, setOpen] = useState(false)
+  const { cfg } = useApp()
+  if (!cfg.features?.conversations) return null
   if (!contact?.phone) return <button className={small ? 'sm' : ''} disabled title="No phone number on this contact">💬 {label}</button>
   return (
     <>
@@ -247,7 +251,7 @@ export function FollowUpCard({ f, onChange, compact }) {
 
 // ---------------------------------------------------------------- my profile (own phone for the dialer, password)
 export function ProfileModal({ onClose }) {
-  const { user, setUser, toast } = useApp()
+  const { user, setUser, toast, cfg } = useApp()
   const [phone, setPhone] = useState(user.phone || '')
   const [pw, setPw] = useState({ current_password: '', new_password: '' })
   const save = async () => {
@@ -259,7 +263,7 @@ export function ProfileModal({ onClose }) {
   return (
     <Modal title="My profile" onClose={onClose}>
       <div className="form">
-        <label className="f full">My phone number (the dialer rings this first)<input value={phone} placeholder="+91 98xxxxxxxx" onChange={(e) => setPhone(e.target.value)} /></label>
+        <label className="f full">{cfg.features?.conversations ? 'My phone number (the dialer rings this first)' : 'My phone number'}<input value={phone} placeholder="+91 98xxxxxxxx" onChange={(e) => setPhone(e.target.value)} /></label>
         <label className="f">Current password<input type="password" value={pw.current_password} onChange={(e) => setPw({ ...pw, current_password: e.target.value })} /></label>
         <label className="f">New password<input type="password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} /></label>
       </div>

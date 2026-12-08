@@ -210,3 +210,25 @@ def test_follow_ups_parked_while_zoho_is_crm(c):
     finally:
         settings.crm_source, settings.follow_ups = "project360", "auto"
     assert c.get("/api/app-config", headers=sales).json()["features"]["follow_ups"] is True
+
+
+def test_conversations_hidden_for_every_role(c):
+    """CONVERSATIONS=off (the default) hides WhatsApp and calls from every role: menu flag, API and provider webhooks."""
+    settings.conversations = "off"
+    try:
+        for who in ("admin", "accounthead", "cfo"):
+            h = login(c, who)
+            assert c.get("/api/app-config", headers=h).json()["features"]["conversations"] is False
+            for path in ("/api/whatsapp/threads", "/api/communications", "/api/whatsapp/templates"):
+                assert c.get(path, headers=h).status_code == 404, (who, path)
+            assert c.post("/api/calls", json={"contact_id": 1}, headers=h).status_code == 404
+            assert c.post("/api/whatsapp/send", json={"contact_id": 1, "text": "hi"}, headers=h).status_code == 404
+        assert c.post("/api/webhooks/whatsapp", json={"entry": []}).status_code == 404
+        assert c.post("/api/webhooks/exotel", data={}).status_code == 404
+        sales = login(c, "accounthead")
+        assert c.get("/api/my-day", headers=sales).json()["recent"] == []
+        pts = c.get("/api/leaderboard", headers=sales).json()["points"]
+        assert "calls" not in pts and "whatsapp" not in pts
+    finally:
+        settings.conversations = "on"
+    assert c.get("/api/whatsapp/threads", headers=login(c, "accounthead")).status_code == 200
