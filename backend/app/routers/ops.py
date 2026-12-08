@@ -24,7 +24,8 @@ def app_config(user=Depends(current_user)):
     return {"crm_source": settings.crm_source, "service_lines": SERVICE_LINES, "environment": settings.environment,
             "modes": {"zoho_crm": settings.zoho_crm_mode, "accounting": settings.accounting_mode, "zoho": settings.zoho_mode,
                       "telephony": settings.telephony_mode, "whatsapp": settings.whatsapp_mode},
-            "smtp": bool(settings.smtp_host), "sso": bool(settings.oidc_discovery_url and settings.oidc_client_id)}
+            "smtp": bool(settings.smtp_host), "sso": bool(settings.oidc_discovery_url and settings.oidc_client_id),
+            "features": {"follow_ups": settings.follow_ups_enabled}}
 
 
 # ------------------------------------------------------------------ Zoho CRM

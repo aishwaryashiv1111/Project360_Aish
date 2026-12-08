@@ -191,3 +191,22 @@ def test_zoho_source_is_read_only(c):
         assert c.post("/api/crm/import/zoho?kind=deals", files={"file": ("d.csv", io.BytesIO(b"a\n1"), "text/csv")}, headers=sales).status_code == 409
     finally:
         settings.crm_source = "project360"
+
+
+def test_follow_ups_parked_while_zoho_is_crm(c):
+    """Follow-ups live in Zoho CRM while it is the CRM: the API, rules, call outcomes and My day all skip them."""
+    sales = login(c, "accounthead")
+    settings.crm_source = "zoho_crm"
+    try:
+        assert c.get("/api/app-config", headers=sales).json()["features"]["follow_ups"] is False
+        assert c.get("/api/follow-ups", headers=sales).status_code == 404
+        assert c.post("/api/follow-ups", json={"title": "x", "due_at": "2030-01-01T10:00:00"}, headers=sales).status_code == 404
+        assert c.get("/api/follow-up-rules", headers=sales).status_code == 404
+        assert c.get("/api/my-day", headers=sales).json()["follow_ups"] == []
+        lb = c.get("/api/leaderboard", headers=sales).json()
+        assert "follow_ups_done" not in lb["points"]
+        settings.follow_ups = "on"  # explicit override brings them back
+        assert c.get("/api/follow-ups", headers=sales).status_code == 200
+    finally:
+        settings.crm_source, settings.follow_ups = "project360", "auto"
+    assert c.get("/api/app-config", headers=sales).json()["features"]["follow_ups"] is True

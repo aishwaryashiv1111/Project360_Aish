@@ -23,7 +23,7 @@ export default function Admin() {
   const { user } = useApp()
   const [tab, setTab] = useState('Rate card')
   const { cfg } = useApp()
-  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', 'Budgets', 'Follow-up rules', 'WhatsApp templates', ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
+  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', 'Budgets', ...(cfg.features?.follow_ups ? ['Follow-up rules'] : []), 'WhatsApp templates', ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
   return (
     <>
       <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>

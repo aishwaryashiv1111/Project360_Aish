@@ -117,10 +117,11 @@ export function DealDetail() {
   const [kind, setKind] = useState('Note')
   const [fu, setFu] = useState(false)
   const [contacts] = useLoad(d ? `/crm/accounts/${d.account_id}` : null)
-  const [fus, reloadFus] = useLoad(`/follow-ups?deal_id=${id}&status=Open`)
+  const { cfg } = useApp()
+  const fuOn = !!cfg.features?.follow_ups
+  const [fus, reloadFus] = useLoad(fuOn ? `/follow-ups?deal_id=${id}&status=Open` : null)
   const [comms, reloadComms] = useLoad(`/communications?deal_id=${id}`)
   const act = useAction()
-  const { cfg } = useApp()
   if (!d) return <div className="empty">Loading…</div>
   const readOnly = cfg.crm_source === 'zoho_crm' || d.crm_source === 'zoho_crm'
   const closed = d.stage.startsWith('Closed') || readOnly
@@ -153,7 +154,7 @@ export function DealDetail() {
         </div>
         {d.description && <p className="muted">{d.description}</p>}
       </div>
-      <div className="grid g2" style={{ marginBottom: 16, alignItems: 'start' }}>
+      <div className={`grid ${fuOn ? 'g2' : ''}`} style={{ marginBottom: 16, alignItems: 'start' }}>
         <div className="card flush">
           <h2>Contacts</h2>
           <Table rows={contacts?.contacts} empty="No contacts on this account. Add them on the account page." cols={[
@@ -162,24 +163,25 @@ export function DealDetail() {
               <CallButton contact={c} dealId={d.id} small onDone={() => { reload(); reloadComms() }} />
               <WhatsAppButton contact={c} dealId={d.id} small onDone={() => { reload(); reloadComms() }} /></div> }]} />
         </div>
-        <div className="card">
+        {fuOn && <div className="card">
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}><h2 style={{ margin: 0 }}>Follow-ups</h2>
             <button className="sm primary" onClick={() => setFu(true)}>+ Follow-up</button></div>
           <div style={{ display: 'grid', gap: 8 }}>{(fus || []).map((f) => <FollowUpCard key={f.id} f={f} onChange={reloadFus} compact />)}</div>
           {fus?.length === 0 && <div className="muted small">No open follow-ups for this deal.</div>}
-        </div>
+        </div>}
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <h2>Activity</h2>
-        <div className="row" style={{ marginBottom: 12 }}>
+        {readOnly && <p className="muted small">Meetings, notes and tasks are logged in Zoho CRM. Calls and WhatsApp made from Project 360 appear here.</p>}
+        {!readOnly && <div className="row" style={{ marginBottom: 12 }}>
           <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ width: 130 }}>{['Note', 'Meeting', 'Call', 'Email'].map((k) => <option key={k}>{k}</option>)}</select>
           <input placeholder="Log a meeting, call, email or note…" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} />
           <button className="primary" disabled={!note} onClick={async () => { await act(() => api.post(`/crm/deals/${id}/activities`, { note, kind })); setNote(''); reload() }}>Add</button>
-        </div>
+        </div>}
         <Table rows={d.activities} cols={[{ h: 'When', r: (a) => fmt.date(a.created_at) }, { h: 'Type', r: (a) => <Badge s={a.kind} /> }, { h: 'Note', k: 'note' }, { h: 'By', r: (a) => a.user || 'System' }]} />
       </div>
       <div className="card flush"><h2>Calls and WhatsApp</h2><CommsTable rows={comms} /></div>
-      {fu && <FollowUpForm initial={{ deal_id: d.id, account_id: d.account_id, title: `Follow up: ${d.name}` }} contacts={contacts?.contacts}
+      {fuOn && fu && <FollowUpForm initial={{ deal_id: d.id, account_id: d.account_id, title: `Follow up: ${d.name}` }} contacts={contacts?.contacts}
         onClose={() => setFu(false)} onSaved={reloadFus} />}
       {edit && !readOnly && <FormModal title="Edit deal" fields={dealFields(accounts, users, true, reloadAccounts, cfg.service_lines)} initial={d} onClose={() => setEdit(false)}
         onSubmit={async ({ _currency_touched, ...v }) => { await act(() => api.put(`/crm/deals/${id}`, v), 'Saved'); setEdit(false); reload() }} />}

@@ -47,6 +47,9 @@ class Settings:
         self.admin_password = os.getenv("ADMIN_PASSWORD", "")
         # CRM source of truth: project360 (built-in CRM) or zoho_crm (deals synced in from Zoho CRM)
         self.crm_source = os.getenv("CRM_SOURCE", "zoho_crm")  # Zoho CRM is Sandhata's source of truth for deals
+        # Follow-ups (tasks, cadence rules): off while Zoho CRM owns the CRM, so tasks live in one place only.
+        # FOLLOW_UPS=auto (default) | on | off
+        self.follow_ups = os.getenv("FOLLOW_UPS", "auto").lower()
         self.zoho_crm_web_url = os.getenv("ZOHO_CRM_WEB_URL", "").rstrip("/")  # e.g. https://crm.zoho.in/crm/org123456 (for "Open in Zoho CRM" links)
         self.zoho_crm_mode = os.getenv("ZOHO_CRM_MODE", "mock")  # mock | live
         self.zoho_crm_url = os.getenv("ZOHO_CRM_URL", "https://www.zohoapis.in").rstrip("/")
@@ -77,6 +80,12 @@ class Settings:
         self.sso_label = os.getenv("SSO_LABEL", "Microsoft")
         self.sso_allowed_domains = [d.strip().lower() for d in os.getenv("SSO_ALLOWED_DOMAINS", "").split(",") if d.strip()]
         self.sso_only = os.getenv("SSO_ONLY", "false").lower() == "true"  # passwords only for admin break-glass
+
+    @property
+    def follow_ups_enabled(self) -> bool:
+        if self.follow_ups in ("on", "off"):
+            return self.follow_ups == "on"
+        return self.crm_source != "zoho_crm"
 
 
 settings = Settings()

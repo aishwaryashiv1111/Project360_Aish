@@ -179,8 +179,8 @@ function ForecastTab({ s, reload }) {
           <ComposedChart data={chart}><CartesianGrid stroke="#eef2f7" vertical={false} /><XAxis dataKey="month" tick={{ fontSize: 12 }} />
             <YAxis yAxisId="a" tick={{ fontSize: 12 }} width={56} /><YAxis yAxisId="b" orientation="right" unit="%" tick={{ fontSize: 12 }} width={40} />
             <Tooltip /><Legend wrapperStyle={{ fontSize: 12 }} />
-            <Bar yAxisId="a" dataKey="Revenue" fill="#0f766e" radius={[3, 3, 0, 0]} /><Bar yAxisId="a" dataKey="Cost" fill="#f59e0b" radius={[3, 3, 0, 0]} />
-            <Line yAxisId="b" dataKey="Margin %" stroke="#0b1f3a" strokeWidth={2} />
+            <Bar yAxisId="a" dataKey="Revenue" fill="#226db4" radius={[3, 3, 0, 0]} /><Bar yAxisId="a" dataKey="Cost" fill="#f0a020" radius={[3, 3, 0, 0]} />
+            <Line yAxisId="b" dataKey="Margin %" stroke="#1c2236" strokeWidth={2} />
           </ComposedChart>
         </ResponsiveContainer></div>}
       {add && <AddResource s={s} rates={rates} emps={emps} onClose={() => { setAdd(false); reload() }} />}

@@ -1,7 +1,7 @@
 import logging
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,9 +20,10 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_me
 for r in [auth.router, auth.users, crm.router, pmo.router, timesheets.router, timesheets.employees_router, timesheets.holidays_router,
           timesheets.leaves_router, timesheets.roster_crud, timesheets.jobcode_crud, billing.router, platform.reports,
           platform.integrations, platform.admin, platform.entities_router, platform.fx_router, platform.ratecard_router,
-          sales.router, sales.hooks, sales.templates_router, sales.rules_router,
+          sales.router, sales.hooks, sales.templates_router,
           ops.router, ops.hooks, ops.budgets_router, sso.router]:
     app.include_router(r, prefix="/api")
+app.include_router(sales.rules_router, prefix="/api", dependencies=[Depends(sales.follow_ups_on)])
 
 
 def check_production_config():

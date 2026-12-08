@@ -36,6 +36,8 @@ function CallPanel({ call: initial, contact, onClose }) {
   const [notes, setNotes] = useState('')
   const [next, setNext] = useState(null)
   const act = useAction()
+  const { cfg } = useApp()
+  const fuOn = !!cfg?.features?.follow_ups
   const live = call.provider === 'exotel'
   const final = ['completed', 'no-answer', 'busy', 'failed', 'canceled'].includes(call.status)
   useEffect(() => { // live calls: poll until Exotel reports the end of the call
@@ -65,7 +67,7 @@ function CallPanel({ call: initial, contact, onClose }) {
       <h3 style={{ marginTop: 12 }}>How did it go?</h3>
       <div className="chips" style={{ marginBottom: 10 }}>{OUTCOMES.map((o) => <button key={o} type="button" className={`chip ${outcome === o ? 'on' : ''}`} onClick={() => setOutcome(o)}>{o}</button>)}</div>
       <textarea placeholder="Notes (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} style={{ minHeight: 60 }} />
-      <h3 style={{ marginTop: 12 }}>Next follow-up</h3>
+      {fuOn && <><h3 style={{ marginTop: 12 }}>Next follow-up</h3>
       <div className="chips">
         {[['Tomorrow 10:00', 1, 10], ['In 3 days', 3, 10], ['Next week', 7, 10]].map(([l, d, h]) => (
           <button key={l} type="button" className={`chip ${next?.label === l ? 'on' : ''}`}
@@ -76,7 +78,7 @@ function CallPanel({ call: initial, contact, onClose }) {
         <label className="f">When<input type="datetime-local" value={next.at} onChange={(e) => setNext({ ...next, at: e.target.value, label: null })} /></label>
         <label className="f">Channel<select value={next.channel} onChange={(e) => setNext({ ...next, channel: e.target.value })}>{CHANNELS.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className="f full">Title<input value={next.title} onChange={(e) => setNext({ ...next, title: e.target.value })} /></label>
-      </div>}
+      </div>}</>}
       <div className="modal-actions"><button onClick={onClose}>Skip</button><button className="primary" onClick={save}>Save</button></div>
     </Modal>
   )

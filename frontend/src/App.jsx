@@ -20,19 +20,62 @@ import { Conversations, FollowUps, Leaderboard, MyDay } from './pages/Sales'
 import { Approvals, Exceptions } from './pages/Controls'
 import { ProfileModal } from './components/Comms'
 
+// Sidebar: collapsible groups (Zoho style). Items: [path, label, count key, feature flag]
 const NAV = [
-  ['Overview', [['/my-day', 'My day', 'today'], ['/', 'Dashboard'], ['/exceptions', 'Exceptions', 'ex']]],
-  ['CRM', [['/deals', 'Deals'], ['/accounts', 'Accounts'], ['/conversations', 'Conversations', 'wa'], ['/follow-ups', 'Follow-ups'], ['/leaderboard', 'Leaderboard']]],
+  ['Home', [['/', 'Dashboard'], ['/exceptions', 'Exceptions', 'ex'], ['/approvals', 'Approvals', 'ap']]],
+  ['Sales', [['/deals', 'Deals'], ['/accounts', 'Accounts']]],
+  ['Activities', [['/my-day', 'My day', 'today'], ['/conversations', 'Conversations', 'wa'], ['/follow-ups', 'Follow-ups', null, 'follow_ups'],
+    ['/leaderboard', 'Leaderboard']]],
   ['PMO', [['/intakes', 'PMO inbox', 'intakes'], ['/projects', 'Projects'], ['/sows', 'SOWs'], ['/templates', 'SOW templates'],
     ['/purchase-orders', 'Purchase orders', 'pos']]],
-  ['Delivery & billing', [['/timesheets', 'Timesheets & recon'], ['/invoices', 'Invoicing'], ['/approvals', 'Approvals', 'ap']]],
-  ['Insight', [['/reports', 'Reports & P&L'], ['/integrations', 'Integrations']]],
-  ['Settings', [['/admin', 'Admin']]],
+  ['Delivery & Billing', [['/timesheets', 'Timesheets & recon'], ['/invoices', 'Invoicing']]],
+  ['Reports', [['/reports', 'Reports & P&L']]],
+  ['Setup', [['/integrations', 'Integrations'], ['/admin', 'Admin']]],
 ]
+
+const Folder = () => (
+  <svg className="gi" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h4l1.6 1.8h7.4A1.5 1.5 0 0 1 18 7.3v7.2a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 14.5z" fill="currentColor" /></svg>
+)
+const Chevron = ({ open }) => (
+  <svg className={`chev ${open ? 'open' : ''}`} viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+)
+
+function loadOpen() {
+  try { return JSON.parse(localStorage.getItem('p360.nav') || 'null') } catch { return null }
+}
+
+function SideNav({ counts }) {
+  const { cfg } = useApp()
+  const loc = useLocation()
+  const groups = NAV.map(([g, items]) => [g, items.filter(([, , , f]) => !f || cfg.features?.[f])]).filter(([, items]) => items.length)
+  const isActive = (to) => (to === '/' ? loc.pathname === '/' : loc.pathname === to || loc.pathname.startsWith(to + '/'))
+  const current = groups.find(([, items]) => items.some(([to]) => isActive(to)))?.[0]
+  const [open, setOpen] = useState(() => loadOpen() || { Home: true, Sales: true })
+  useEffect(() => { if (current && !open[current]) setOpen((o) => ({ ...o, [current]: true })) }, [current])
+  useEffect(() => { try { localStorage.setItem('p360.nav', JSON.stringify(open)) } catch { /* private mode */ } }, [open])
+  return groups.map(([g, items]) => {
+    const isOpen = !!open[g]
+    const total = items.reduce((n, [, , c]) => n + (c && counts[c] > 0 ? counts[c] : 0), 0)
+    return (
+      <div key={g} className={`grp ${isOpen ? 'open' : ''} ${current === g ? 'has-active' : ''}`}>
+        <button className="grp-h" aria-expanded={isOpen} onClick={() => setOpen((o) => ({ ...o, [g]: !isOpen }))}>
+          <Folder /><span className="grp-l">{g}</span>
+          {!isOpen && total > 0 && <span className="count">{total}</span>}
+          <Chevron open={isOpen} />
+        </button>
+        {isOpen && <div className="grp-items">
+          {items.map(([to, label, c]) => (
+            <NavLink key={to} to={to} end={to === '/'}>{label}{c && counts[c] > 0 && <span className="count">{counts[c]}</span>}</NavLink>
+          ))}
+        </div>}
+      </div>
+    )
+  })
+}
 
 export default function App() {
   const [user, setUser] = useState(null)
-  const [cfg, setCfg] = useState({ crm_source: 'project360', service_lines: [], modes: {} })
+  const [cfg, setCfg] = useState({ crm_source: 'zoho_crm', service_lines: [], modes: {}, features: {} })
   const [ready, setReady] = useState(false)
   const [t, setT] = useState({ msg: null, err: false })
   const toast = useCallback((msg, err = false) => setT({ msg, err }), [])
@@ -58,7 +101,8 @@ function Shell() {
   const [counts, setCounts] = useState({})
   const nav = useNavigate()
   const loc = useLocation()
-  const { user, setUser } = useApp()
+  const { user, setUser, cfg } = useApp()
+  const fuOn = !!cfg.features?.follow_ups
   const [menu, setMenu] = useState(false)
   const [profile, setProfile] = useState(false)
   useEffect(() => { setMenu(false) }, [loc.pathname])
@@ -66,7 +110,7 @@ function Shell() {
     const load = () => Promise.all([api.get('/pmo/intakes'), api.get('/purchase-orders'), api.get('/my-day'), api.get('/whatsapp/threads'), api.get('/exceptions'), api.get('/approvals')]).then(([i, p, d, w, ex, ap]) =>
       setCounts({ intakes: i.filter((x) => x.status === 'New').length, pos: p.filter((x) => x.overdue_follow_up).length,
         ex: ex.summary.high, ap: ap.filter((a) => a.can_decide).length,
-        today: d.follow_ups.filter((f) => f.bucket !== 'Upcoming').length, wa: w.filter((t) => t.awaiting_reply).length }))
+        today: (d.follow_ups || []).filter((f) => f.bucket !== 'Upcoming').length, wa: w.filter((t) => t.awaiting_reply).length }))
       .catch(() => {})
     load()
     const t = setInterval(load, 60000)
@@ -75,15 +119,8 @@ function Shell() {
   return (
         <div className={`shell ${menu ? 'menu-open' : ''}`}>
           <nav className="nav">
-            <div className="brand"><span className="ring" /><div>Project 360<small>Sandhata Lead-to-Cash</small></div></div>
-            {NAV.map(([sec, items]) => (
-              <div key={sec}>
-                <div className="sec">{sec}</div>
-                {items.map(([to, label, c]) => (
-                  <NavLink key={to} to={to} end={to === '/'}>{label}{c && counts[c] > 0 && <span className="count">{counts[c]}</span>}</NavLink>
-                ))}
-              </div>
-            ))}
+            <div className="brand"><img src="/favicon-64.png" alt="" /><div>Project 360<small>Sandhata Lead-to-Cash</small></div></div>
+            <SideNav counts={counts} />
           </nav>
           <div className="main">
             <div className="topbar">
@@ -98,7 +135,7 @@ function Shell() {
                 <Route path="/my-day" element={<MyDay />} />
                 <Route path="/leaderboard" element={<Leaderboard />} />
                 <Route path="/conversations" element={<Conversations />} />
-                <Route path="/follow-ups" element={<FollowUps />} />
+                {fuOn && <Route path="/follow-ups" element={<FollowUps />} />}
                 <Route path="/exceptions" element={<Exceptions />} />
                 <Route path="/approvals" element={<Approvals />} />
                 <Route path="/accounts" element={<Accounts />} />

@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..models import Activity, Communication, Deal, FollowUp, FollowUpRule, User
 from . import events
 from .common import fx, r2
@@ -13,6 +14,11 @@ ACTIVITY_POINTS = {"calls": 2, "whatsapp": 1, "meetings": 3, "follow_ups_done": 
 
 def deal_owner(deal: Deal) -> int | None:
     return deal.account_head_id or deal.owner_id
+
+
+def points() -> dict:
+    """Activity points; follow-ups score only while follow-ups are switched on."""
+    return {k: v for k, v in ACTIVITY_POINTS.items() if k != "follow_ups_done" or settings.follow_ups_enabled}
 
 
 def create_follow_up(db: Session, *, title: str, owner_id: int, due_at: datetime, channel: str = "Call",
@@ -72,7 +78,7 @@ def apply_stage_rules(db: Session, payload: dict):
         for fu in db.query(FollowUp).filter(FollowUp.deal_id == deal.id, FollowUp.status == "Open"):
             fu.status, fu.outcome = "Skipped", f"Auto-closed: deal {to}"
     owner = deal_owner(deal)
-    if not owner:
+    if not owner or not settings.follow_ups_enabled:
         return
     for rule in db.query(FollowUpRule).filter(FollowUpRule.stage == to, FollowUpRule.active.is_(True)):
         due = datetime.combine(date.today() + timedelta(days=rule.days_after), datetime.min.time()).replace(hour=10)
@@ -116,18 +122,19 @@ def leaderboard(db: Session, period: str = "month") -> dict:
         if a.user_id in rows:
             rows[a.user_id]["meetings"] += 1
     now = datetime.utcnow()
-    for f in db.query(FollowUp).filter(FollowUp.owner_id.in_(list(rows) or [-1])):
+    fu_rows = db.query(FollowUp).filter(FollowUp.owner_id.in_(list(rows) or [-1])) if settings.follow_ups_enabled else []
+    for f in fu_rows:
         if f.status == "Done" and f.done_at and f.done_at >= start:
             rows[f.owner_id]["follow_ups_done"] += 1
         if f.status == "Open" and f.due_at < now:
             rows[f.owner_id]["overdue"] += 1
     out = []
     for r in rows.values():
-        r["activity_points"] = sum(r[k] * w for k, w in ACTIVITY_POINTS.items())
+        r["activity_points"] = sum(r[k] * w for k, w in points().items())
         r["revenue_won"], r["call_minutes"] = r2(r["revenue_won"]), r2(r["call_minutes"])
         out.append(r)
     by_rev = sorted(out, key=lambda x: (-x["revenue_won"], -x["activity_points"]))
     by_act = sorted(out, key=lambda x: (-x["activity_points"], -x["revenue_won"]))
-    return {"period": period, "from": start.date().isoformat(), "updated_at": now.isoformat(), "points": ACTIVITY_POINTS,
+    return {"period": period, "from": start.date().isoformat(), "updated_at": now.isoformat(), "points": points(),
             "revenue": [{**r, "rank": i + 1} for i, r in enumerate(by_rev)],
             "activity": [{**r, "rank": i + 1} for i, r in enumerate(by_act)]}

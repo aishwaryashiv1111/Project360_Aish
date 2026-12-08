@@ -4,7 +4,7 @@
   "start_url": "/my-day",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#0b1f3a",
+  "theme_color": "#1d2335",
   "icons": [
     {
       "src": "/icon-192.png",

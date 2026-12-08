@@ -33,7 +33,7 @@ export default function Login() {
   return (
     <div className="login">
       <div className="hero">
-        <div className="brand" style={{ padding: 0 }}><span className="ring" /><div>Sandhata</div></div>
+        <div className="brand" style={{ padding: 0 }}><img src="/favicon-64.png" alt="" /><div>Sandhata</div></div>
         <div>
           <h1>Project 360</h1>
           <p>One system from the first conversation with a client to cash in the bank: CRM, PMO hand-off, SOWs, purchase orders,

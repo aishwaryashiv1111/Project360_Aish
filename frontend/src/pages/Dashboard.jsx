@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { fmt } from '../api'
 import { Badge, Kpi, Table, useLoad } from '../components/ui'
 
-export const C = { revenue: '#0f766e', unbilled: '#5eead4', cost: '#f59e0b', forecast: '#2563eb', margin: '#0b1f3a' }
+export const C = { revenue: '#226db4', unbilled: '#93bdea', cost: '#f0a020', forecast: '#7a6ff0', margin: '#1c2236' }
 const k = (v) => `${Math.round(v / 1000)}k`
 
 export default function Dashboard() {

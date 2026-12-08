@@ -25,6 +25,12 @@ rules_router = crud_router(FollowUpRule, "/follow-up-rules", ["stage", "days_aft
                            ("sales", "pmo"), ("stage", "title"))
 
 
+def follow_ups_on():
+    """Follow-ups are parked while Zoho CRM is the CRM: tasks are kept in Zoho, never in two places."""
+    if not settings.follow_ups_enabled:
+        raise HTTPException(404, "Follow-ups are switched off while Zoho CRM is the CRM. Use Zoho CRM tasks.")
+
+
 def _names(db):
     return {u.id: u.name for u in db.query(User)}
 
@@ -123,7 +129,7 @@ def call_outcome(cid: int, data: dict = Body(...), db: Session = Depends(get_db)
                         note=f"Call outcome: {c.outcome or ''}{' · ' + c.notes if c.notes else ''}"))
     nxt = data.get("follow_up")
     fu = None
-    if nxt and nxt.get("due_at"):
+    if nxt and nxt.get("due_at") and settings.follow_ups_enabled:
         deal = db.get(Deal, c.deal_id) if c.deal_id else None
         fu = sales_service.create_follow_up(db, title=nxt.get("title") or f"Follow up: {c.outcome or 'call'}", owner_id=user.id,
                                             due_at=sales_service._dt(nxt["due_at"]), channel=nxt.get("channel") or "Call", deal=deal,
@@ -330,7 +336,7 @@ def fu_dict(db: Session, f: FollowUp, names) -> dict:
     return d
 
 
-@router.get("/follow-ups")
+@router.get("/follow-ups", dependencies=[Depends(follow_ups_on)])
 def follow_ups(scope: str = "mine", status: str = "Open", deal_id: int | None = None, db: Session = Depends(get_db), user=Depends(current_user)):
     q = db.query(FollowUp)
     if status != "all":
@@ -343,7 +349,7 @@ def follow_ups(scope: str = "mine", status: str = "Open", deal_id: int | None = 
     return [fu_dict(db, f, names) for f in q.order_by(FollowUp.due_at).limit(500)]
 
 
-@router.post("/follow-ups")
+@router.post("/follow-ups", dependencies=[Depends(follow_ups_on)])
 def create_fu(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     if not data.get("title") or not data.get("due_at"):
         raise HTTPException(422, "title and due_at are required")
@@ -356,7 +362,7 @@ def create_fu(data: dict = Body(...), db: Session = Depends(get_db), user=Depend
     return fu_dict(db, f, _names(db))
 
 
-@router.put("/follow-ups/{fid}")
+@router.put("/follow-ups/{fid}", dependencies=[Depends(follow_ups_on)])
 def update_fu(fid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     f = get_or_404(db, FollowUp, fid)
     for k in ("title", "channel", "notes", "contact_id", "repeat_every_days"):
@@ -372,14 +378,14 @@ def update_fu(fid: int, data: dict = Body(...), db: Session = Depends(get_db), u
     return fu_dict(db, f, _names(db))
 
 
-@router.post("/follow-ups/{fid}/complete")
+@router.post("/follow-ups/{fid}/complete", dependencies=[Depends(follow_ups_on)])
 def complete_fu(fid: int, data: dict = Body(default={}), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     out = sales_service.complete(db, get_or_404(db, FollowUp, fid), user, data.get("outcome"), data.get("next"))
     db.commit()
     return out
 
 
-@router.post("/follow-ups/{fid}/skip")
+@router.post("/follow-ups/{fid}/skip", dependencies=[Depends(follow_ups_on)])
 def skip_fu(fid: int, data: dict = Body(default={}), db: Session = Depends(get_db), user=Depends(require(*CALLERS))):
     f = get_or_404(db, FollowUp, fid)
     f.status, f.outcome, f.done_at = "Skipped", data.get("reason"), datetime.utcnow()
@@ -399,7 +405,7 @@ def board(period: str = "month", db: Session = Depends(get_db), user=Depends(cur
 def my_day(db: Session = Depends(get_db), user=Depends(current_user)):
     names = _names(db)
     today_end = datetime.combine(date.today(), datetime.max.time())
-    fus = db.query(FollowUp).filter(FollowUp.owner_id == user.id, FollowUp.status == "Open", FollowUp.due_at <= today_end + timedelta(days=7)).order_by(FollowUp.due_at).all()
+    fus = [] if not settings.follow_ups_enabled else db.query(FollowUp).filter(FollowUp.owner_id == user.id, FollowUp.status == "Open", FollowUp.due_at <= today_end + timedelta(days=7)).order_by(FollowUp.due_at).all()
     lb = sales_service.leaderboard(db, "month")
     me = next((r for r in lb["activity"] if r["user_id"] == user.id), None)
     recent = db.query(Communication).filter(Communication.user_id == user.id).order_by(Communication.id.desc()).limit(8).all()

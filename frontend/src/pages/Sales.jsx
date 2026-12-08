@@ -6,7 +6,8 @@ import { Badge, Table, Tabs, useApp, useLoad } from '../components/ui'
 
 // ================================================================ My day (mobile-first)
 export function MyDay() {
-  const { user } = useApp()
+  const { user, cfg } = useApp()
+  const fuOn = !!cfg.features?.follow_ups
   const [d, reload] = useLoad('/my-day')
   const [add, setAdd] = useState(false)
   useEffect(() => { const t = setInterval(reload, 60000); return () => clearInterval(t) }, [reload])
@@ -17,8 +18,9 @@ export function MyDay() {
     <div className="myday">
       <div className="page-head">
         <div><h1>{hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, {user.name.split(' ')[0]}</h1>
-          <p>{d.follow_ups.filter((f) => f.bucket !== 'Upcoming').length} follow-ups to do today · {d.follow_ups.filter((f) => f.bucket === 'Overdue').length} overdue</p></div>
-        <button className="primary" onClick={() => setAdd(true)}>+ Follow-up</button>
+          {fuOn ? <p>{d.follow_ups.filter((f) => f.bucket !== 'Upcoming').length} follow-ups to do today · {d.follow_ups.filter((f) => f.bucket === 'Overdue').length} overdue</p>
+            : <p>Your calls, WhatsApp and standing this month. Tasks and follow-ups are in Zoho CRM.</p>}</div>
+        {fuOn && <button className="primary" onClick={() => setAdd(true)}>+ Follow-up</button>}
       </div>
       {d.me && (
         <Link to="/leaderboard" className="me-strip">
@@ -36,10 +38,10 @@ export function MyDay() {
           <div className="fu-grid">{list.map((f) => <FollowUpCard key={f.id} f={f} onChange={reload} compact />)}</div>
         </section>
       ))}
-      {d.follow_ups.length === 0 && <div className="card empty">Nothing due. Add a follow-up, or set cadence rules in Admin → Follow-up rules.</div>}
+      {fuOn && d.follow_ups.length === 0 && <div className="card empty">Nothing due. Add a follow-up, or set cadence rules in Admin → Follow-up rules.</div>}
       <h3 style={{ marginTop: 8 }}>My recent calls and messages</h3>
       <div className="card flush"><CommsTable rows={d.recent} /></div>
-      {add && <FollowUpForm onClose={() => setAdd(false)} onSaved={reload} />}
+      {fuOn && add && <FollowUpForm onClose={() => setAdd(false)} onSaved={reload} />}
     </div>
   )
 }
@@ -64,7 +66,8 @@ const MEDAL = ['🥇', '🥈', '🥉']
 export function Leaderboard() {
   const [period, setPeriod] = useState('month')
   const [d, reload] = useLoad(`/leaderboard?period=${period}`)
-  const { user } = useApp()
+  const { user, cfg } = useApp()
+  const fuOn = !!cfg.features?.follow_ups
   useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t) }, [reload])
   if (!d) return <div className="empty">Loading…</div>
   const board = (rows, metric, fmtv, sub) => (
@@ -88,15 +91,15 @@ export function Leaderboard() {
       </div>
       <div className="grid g2">
         <div><h2>Revenue won</h2>{board(d.revenue, 'revenue_won', (v) => fmt.money(v), (r) => `${r.deals_won} deal${r.deals_won === 1 ? '' : 's'} closed-won`)}</div>
-        <div><h2>Activity</h2>{board(d.activity, 'activity_points', (v) => `${v} pts`, (r) => `${r.calls} calls · ${r.whatsapp} WhatsApp · ${r.meetings} meetings · ${r.follow_ups_done} follow-ups`)}</div>
+        <div><h2>Activity</h2>{board(d.activity, 'activity_points', (v) => `${v} pts`, (r) => `${r.calls} calls · ${r.whatsapp} WhatsApp · ${r.meetings} meetings` + (fuOn ? ` · ${r.follow_ups_done} follow-ups` : ''))}</div>
       </div>
       <div className="card flush" style={{ marginTop: 16 }}>
         <h2>Detail</h2>
         <Table rows={d.activity} cols={[{ h: 'Name', k: 'name' }, { h: 'Won', n: 1, r: (r) => fmt.money(r.revenue_won) }, { h: 'Calls', n: 1, k: 'calls' },
           { h: 'Talk time', n: 1, r: (r) => `${Math.round(r.call_minutes)} min` }, { h: 'WhatsApp', n: 1, k: 'whatsapp' }, { h: 'Meetings', n: 1, k: 'meetings' },
-          { h: 'Follow-ups done', n: 1, k: 'follow_ups_done' }, { h: 'Overdue now', n: 1, r: (r) => <span className={r.overdue ? 'badge red' : ''}>{r.overdue}</span> },
+          ...(fuOn ? [{ h: 'Follow-ups done', n: 1, k: 'follow_ups_done' }, { h: 'Overdue now', n: 1, r: (r) => <span className={r.overdue ? 'badge red' : ''}>{r.overdue}</span> }] : []),
           { h: 'Points', n: 1, r: (r) => <b>{r.activity_points}</b> }]} />
-        <p className="small muted" style={{ padding: '0 18px' }}>Points: connected call {d.points.calls} · WhatsApp sent {d.points.whatsapp} · meeting logged {d.points.meetings} · follow-up done {d.points.follow_ups_done}.</p>
+        <p className="small muted" style={{ padding: '0 18px' }}>Points: connected call {d.points.calls} · WhatsApp sent {d.points.whatsapp} · meeting logged {d.points.meetings}{fuOn && <> · follow-up done {d.points.follow_ups_done}</>}.</p>
       </div>
     </>
   )
