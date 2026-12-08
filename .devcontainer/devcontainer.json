@@ -75,6 +75,27 @@
     },
     "PUBLIC_BASE_URL": {
       "description": "Public HTTPS address of the API for provider callbacks, e.g. the forwarded address of port 8000 (made public)."
+    },
+    "ZOHO_BOOKS_ORG_ID": {
+      "description": "Zoho Books organisation ID (India entity). Optional: without accounting credentials invoices are posted to a simulated Books/Xero."
+    },
+    "XERO_CLIENT_ID": {
+      "description": "Xero app client ID (custom connection recommended)."
+    },
+    "XERO_CLIENT_SECRET": {
+      "description": "Xero app client secret."
+    },
+    "ZOHO_CRM_WEBHOOK_TOKEN": {
+      "description": "Random string; protects the Zoho CRM Closed-Won webhook."
+    },
+    "OIDC_CLIENT_ID": {
+      "description": "Optional: Microsoft Entra / Google app client ID for single sign-on."
+    },
+    "OIDC_CLIENT_SECRET": {
+      "description": "Optional: single sign-on client secret."
+    },
+    "OIDC_DISCOVERY_URL": {
+      "description": "Optional: e.g. https://login.microsoftonline.com/<tenant-id>/v2.0/.well-known/openid-configuration"
     }
   },
   "customizations": {

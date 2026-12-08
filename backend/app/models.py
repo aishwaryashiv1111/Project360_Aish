@@ -50,6 +50,9 @@ class Entity(Model):
     invoice_prefix: Mapped[str] = mapped_column(String(20))
     next_invoice_no: Mapped[int] = mapped_column(Integer, default=1)
     payment_terms_days: Mapped[int] = mapped_column(Integer, default=30)
+    accounting_system: Mapped[str | None] = mapped_column(String(20))  # zoho_books | xero | none
+    accounting_tax_code: Mapped[str | None] = mapped_column(String(60))  # Books tax_id or Xero TaxType
+    accounting_account_code: Mapped[str | None] = mapped_column(String(30))  # Xero sales account code
 
 
 class FxRate(Model):
@@ -85,6 +88,8 @@ class Account(Model):
     entity_code: Mapped[str] = mapped_column(String(10), default="UK")
     procurement_system: Mapped[str | None] = mapped_column(String(100))  # e.g. SAP Fieldglass + Ariba
     zoho_id: Mapped[str | None] = mapped_column(String(50))
+    books_customer_id: Mapped[str | None] = mapped_column(String(60))
+    xero_contact_id: Mapped[str | None] = mapped_column(String(60))
     contacts = relationship("Contact", back_populates="account", cascade="all, delete-orphan")
 
 
@@ -120,6 +125,9 @@ class Deal(Model):
     description: Mapped[str | None] = mapped_column(Text)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
     zoho_id: Mapped[str | None] = mapped_column(String(50))
+    service_line: Mapped[str | None] = mapped_column(String(60))
+    crm_source: Mapped[str | None] = mapped_column(String(20))  # project360 | zoho_crm
+    crm_sync_error: Mapped[str | None] = mapped_column(String(300))
     account = relationship("Account")
 
 
@@ -154,6 +162,7 @@ class Project(Model):
     entity_code: Mapped[str] = mapped_column(String(10), default="UK")
     start_date: Mapped[date | None] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date)
+    service_line: Mapped[str | None] = mapped_column(String(60))
     account = relationship("Account")
 
 
@@ -213,6 +222,8 @@ class ForecastLine(Model):
     bill_rate_day: Mapped[float] = mapped_column(Float, default=0)
     cost_rate_day: Mapped[float] = mapped_column(Float, default=0)
     mandays: Mapped[dict] = mapped_column(JSON, default=dict)  # {"2026-12": 20, ...}
+    rate_status: Mapped[str | None] = mapped_column(String(20))  # Standard | Pending | Approved | Rejected
+    standard_rate_day: Mapped[float | None] = mapped_column(Float)  # rate card bill rate at the time of the check
 
 
 PO_FLOW = ["Requested", "Awaiting Client Approval", "Received", "Rejected", "Closed"]
@@ -255,6 +266,7 @@ class Employee(Model):
     cost_currency: Mapped[str] = mapped_column(String(3), default="GBP")
     zoho_id: Mapped[str | None] = mapped_column(String(50))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    employment_type: Mapped[str | None] = mapped_column(String(20), default="Employee")  # Employee | Contractor
 
 
 class RosterEntry(Model):
@@ -344,6 +356,14 @@ class Invoice(Model):
     due_date: Mapped[date | None] = mapped_column(Date)
     paid_date: Mapped[date | None] = mapped_column(Date)
     override_reason: Mapped[str | None] = mapped_column(Text)
+    accounting_system: Mapped[str | None] = mapped_column(String(20))  # zoho_books | xero
+    accounting_id: Mapped[str | None] = mapped_column(String(80))
+    accounting_number: Mapped[str | None] = mapped_column(String(60))
+    accounting_status: Mapped[str | None] = mapped_column(String(30))
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    amount_paid: Mapped[float | None] = mapped_column(Float)
+    balance_due: Mapped[float | None] = mapped_column(Float)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 # ---------------------------------------------------------------- platform
@@ -441,3 +461,54 @@ class WhatsAppTemplate(Model):
     body: Mapped[str] = mapped_column(Text)  # preview text with {{1}}, {{2}} placeholders
     params: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+# ---------------------------------------------------------------- target architecture: controls
+SERVICE_LINES = ["Digital Transformation", "Integration", "DevSecOps and Cloud", "Agentic Operations and Automation"]
+
+
+class Budget(Model):
+    """Monthly revenue and cost budget per service line (reporting currency)."""
+    __tablename__ = "budgets"
+    year: Mapped[int] = mapped_column(Integer, index=True)
+    month: Mapped[int] = mapped_column(Integer)
+    service_line: Mapped[str] = mapped_column(String(60))
+    revenue: Mapped[float] = mapped_column(Float, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+
+
+class OnboardingTask(Model):
+    __tablename__ = "onboarding_tasks"
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    key: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(200))
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    auto: Mapped[bool] = mapped_column(Boolean, default=False)  # ticked by the system from data
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime)
+    done_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+class Approval(Model):
+    """Maker-checker approvals: non-standard rates, PO changes, invoice write-offs."""
+    __tablename__ = "approvals"
+    kind: Mapped[str] = mapped_column(String(30), index=True)  # rate_exception | po_change | write_off
+    entity: Mapped[str] = mapped_column(String(40))
+    entity_id: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(300))
+    reason: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="Pending")  # Pending | Approved | Rejected
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    comment: Mapped[str | None] = mapped_column(Text)
+
+
+class OAuthToken(Model):
+    """Provider tokens that rotate (e.g. Xero refresh tokens) are kept here, not in environment settings."""
+    __tablename__ = "oauth_tokens"
+    provider: Mapped[str] = mapped_column(String(30), unique=True)
+    access_token: Mapped[str | None] = mapped_column(Text)
+    refresh_token: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)

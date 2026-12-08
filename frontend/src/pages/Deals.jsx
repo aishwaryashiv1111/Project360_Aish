@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, fmt } from '../api'
-import { Badge, CURRENCIES, FormModal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
+import { Badge, CURRENCIES, FormModal, Table, Tabs, opts, useAction, useApp, useLoad } from '../components/ui'
 import AccountPicker from '../components/AccountPicker'
 import { CallButton, FollowUpCard, FollowUpForm, WhatsAppButton } from '../components/Comms'
 import { CommsTable } from './Sales'
@@ -10,7 +10,7 @@ const ENTITY_CURRENCY = { UK: 'GBP', US: 'USD', IN: 'INR', AE: 'AED' }
 
 const STAGES = ['Qualification', 'Needs Analysis', 'Proposal', 'Negotiation', 'Closed-Won', 'Closed-Lost']
 
-function dealFields(accounts, users, edit, reloadAccounts) {
+function dealFields(accounts, users, edit, reloadAccounts, serviceLines = []) {
   return [
     { k: 'name', label: 'Deal name', required: true, full: true },
     { k: 'account_id', label: 'Account', required: true, full: true, type: 'custom', help: 'Search existing clients; a new client can be created here',
@@ -22,6 +22,7 @@ function dealFields(accounts, users, edit, reloadAccounts) {
             if (a && !values._currency_touched && ENTITY_CURRENCY[a.entity_code]) set('currency', ENTITY_CURRENCY[a.entity_code])
           }} />) },
     { k: 'deal_type', label: 'Type', type: 'select', options: [{ v: 'New', l: 'New' }, { v: 'Extension', l: 'Extension' }] },
+    { k: 'service_line', label: 'Service line', type: 'select', options: serviceLines.map((x) => ({ v: x, l: x })) },
     { k: 'amount', label: 'Value', type: 'number', required: true },
     { k: 'currency', label: 'Currency', type: 'custom', render: ({ value, onChange, set }) => (
       <select value={value || ''} onChange={(e) => { onChange(e.target.value); set('_currency_touched', true) }}>
@@ -43,12 +44,23 @@ export function Deals() {
   const [show, setShow] = useState(params.get('new') ? 'new' : null)
   const act = useAction()
   const nav = useNavigate()
+  const { cfg, user } = useApp()
+  const zohoCrm = cfg.crm_source === 'zoho_crm'
+  const sync = async () => {
+    const r = await act(() => api.post('/integrations/zoho-crm/sync'))
+    act(async () => r, `Zoho CRM (${r.mode}): ${r.deals} deals checked, ${r.handed_to_pmo} new Closed-Won handed to PMO${r.needs_attention.length ? `, ${r.needs_attention.length} need attention` : ''}`)
+    reload()
+  }
   const move = async (d, stage) => { await act(() => api.post(`/crm/deals/${d.id}/stage`, { stage }), stage === 'Closed-Won' ? 'Closed-Won: PMO intake and project created' : `Moved to ${stage}`); reload() }
   return (
     <>
       <div className="page-head">
-        <div><h1>Deals</h1><p>Moving a deal to <b>Closed-Won</b> automatically raises a PMO intake and creates the project.</p></div>
-        <button className="primary" onClick={() => setShow('new')}>New deal</button>
+        <div><h1>Deals</h1><p>{zohoCrm ? <>Deals are managed in <b>Zoho CRM</b>. Closed-Won deals sync in and go straight to the PMO inbox.</>
+          : <>Moving a deal to <b>Closed-Won</b> automatically raises a PMO intake and creates the project.</>}</p></div>
+        <div className="row">
+          {['sales', 'pmo', 'admin'].includes(user.role) && <button onClick={sync}>Sync from Zoho CRM</button>}
+          {!zohoCrm && <button className="primary" onClick={() => setShow('new')}>New deal</button>}
+        </div>
       </div>
       <Tabs tabs={['Board', 'List']} on={view} set={setView} />
       {view === 'Board' ? (
@@ -67,7 +79,8 @@ export function Deals() {
                       <b>{fmt.money(d.amount, d.currency)}</b>
                       {d.intake_status && <Badge s={`PMO: ${d.intake_status}`} tone={d.intake_status === 'New' ? 'amber' : 'green'} />}
                     </div>
-                    {!s.startsWith('Closed') && (
+                    {d.crm_source === 'zoho_crm' && <div className="small muted" style={{ marginTop: 6 }}>From Zoho CRM</div>}
+                    {!s.startsWith('Closed') && d.crm_source !== 'zoho_crm' && (
                       <select className="small" style={{ marginTop: 8 }} value="" onClick={(e) => e.stopPropagation()} onChange={(e) => e.target.value && move(d, e.target.value)}>
                         <option value="">Move to…</option>{STAGES.filter((x) => x !== s).map((x) => <option key={x}>{x}</option>)}
                       </select>
@@ -88,7 +101,7 @@ export function Deals() {
           ]} />
         </div>
       )}
-      {show === 'new' && <FormModal title="New deal" fields={dealFields(accounts, users, false, reloadAccounts)} onClose={() => setShow(null)}
+      {show === 'new' && <FormModal title="New deal" fields={dealFields(accounts, users, false, reloadAccounts, cfg.service_lines)} onClose={() => setShow(null)}
         initial={{ currency: 'GBP', deal_type: 'New', stage: 'Qualification', account_id: params.get('new') ? Number(params.get('new')) : undefined }}
         onSubmit={async ({ _currency_touched, ...v }) => { if (!v.account_id) throw new Error('Choose or create an account'); const d = await act(() => api.post('/crm/deals', v), 'Deal created'); setShow(null); nav(`/deals/${d.id}`) }} />}
     </>
@@ -108,8 +121,9 @@ export function DealDetail() {
   const [fus, reloadFus] = useLoad(`/follow-ups?deal_id=${id}&status=Open`)
   const [comms, reloadComms] = useLoad(`/communications?deal_id=${id}`)
   const act = useAction()
+  const { cfg } = useApp()
   if (!d) return <div className="empty">Loading…</div>
-  const closed = d.stage.startsWith('Closed')
+  const closed = d.stage.startsWith('Closed') || d.crm_source === 'zoho_crm'
   return (
     <>
       <div className="page-head">
@@ -126,8 +140,11 @@ export function DealDetail() {
               onClick={async () => { await act(() => api.post(`/crm/deals/${id}/stage`, { stage: s }), s === 'Closed-Won' ? 'Closed-Won: handed to PMO' : `Moved to ${s}`); reload() }}>{s}</button>
           ))}
         </div>
+        {d.crm_source === 'zoho_crm' && <div className="alert info">Managed in Zoho CRM: stage, value and dates sync from there. Service line, Account Head and client requester can be set here.</div>}
+        {d.crm_sync_error && <div className="alert">Not handed to PMO: {d.crm_sync_error}</div>}
         <div className="meta">
           <div><span>Value</span><b>{fmt.money(d.amount, d.currency)}</b></div><div><span>Probability</span><b>{d.probability}%</b></div>
+          <div><span>Service line</span><b>{d.service_line || '—'}</b></div>
           <div><span>Type</span><b>{d.deal_type}</b></div><div><span>Expected close</span><b>{fmt.date(d.expected_close)}</b></div>
           <div><span>Account Head</span><b>{users?.find((u) => u.id === d.account_head_id)?.name || '—'}</b></div>
           <div><span>Client requester</span><b>{d.client_requester || '—'}</b></div>
@@ -163,7 +180,8 @@ export function DealDetail() {
       <div className="card flush"><h2>Calls and WhatsApp</h2><CommsTable rows={comms} /></div>
       {fu && <FollowUpForm initial={{ deal_id: d.id, account_id: d.account_id, title: `Follow up: ${d.name}` }} contacts={contacts?.contacts}
         onClose={() => setFu(false)} onSaved={reloadFus} />}
-      {edit && <FormModal title="Edit deal" fields={dealFields(accounts, users, true, reloadAccounts)} initial={d} onClose={() => setEdit(false)}
+      {edit && <FormModal title="Edit deal" fields={d.crm_source === 'zoho_crm' ? dealFields(accounts, users, true, reloadAccounts, cfg.service_lines).filter((f) => ['service_line', 'account_head_id', 'client_requester'].includes(f.k))
+          : dealFields(accounts, users, true, reloadAccounts, cfg.service_lines)} initial={d} onClose={() => setEdit(false)}
         onSubmit={async ({ _currency_touched, ...v }) => { await act(() => api.put(`/crm/deals/${id}`, v), 'Saved'); setEdit(false); reload() }} />}
     </>
   )

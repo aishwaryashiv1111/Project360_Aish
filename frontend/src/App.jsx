@@ -17,32 +17,34 @@ import Reports from './pages/Reports'
 import Integrations from './pages/Integrations'
 import Admin from './pages/Admin'
 import { Conversations, FollowUps, Leaderboard, MyDay } from './pages/Sales'
+import { Approvals, Exceptions } from './pages/Controls'
 import { ProfileModal } from './components/Comms'
 
 const NAV = [
-  ['Overview', [['/my-day', 'My day', 'today'], ['/', 'Dashboard']]],
+  ['Overview', [['/my-day', 'My day', 'today'], ['/', 'Dashboard'], ['/exceptions', 'Exceptions', 'ex']]],
   ['CRM', [['/deals', 'Deals'], ['/accounts', 'Accounts'], ['/conversations', 'Conversations', 'wa'], ['/follow-ups', 'Follow-ups'], ['/leaderboard', 'Leaderboard']]],
   ['PMO', [['/intakes', 'PMO inbox', 'intakes'], ['/projects', 'Projects'], ['/sows', 'SOWs'], ['/templates', 'SOW templates'],
     ['/purchase-orders', 'Purchase orders', 'pos']]],
-  ['Delivery & billing', [['/timesheets', 'Timesheets & recon'], ['/invoices', 'Invoicing']]],
+  ['Delivery & billing', [['/timesheets', 'Timesheets & recon'], ['/invoices', 'Invoicing'], ['/approvals', 'Approvals', 'ap']]],
   ['Insight', [['/reports', 'Reports & P&L'], ['/integrations', 'Integrations']]],
   ['Settings', [['/admin', 'Admin']]],
 ]
 
 export default function App() {
   const [user, setUser] = useState(null)
+  const [cfg, setCfg] = useState({ crm_source: 'project360', service_lines: [], modes: {} })
   const [ready, setReady] = useState(false)
   const [t, setT] = useState({ msg: null, err: false })
   const toast = useCallback((msg, err = false) => setT({ msg, err }), [])
 
   useEffect(() => {
     if (!auth.token) { setReady(true); return }
-    api.get('/auth/me').then(setUser).catch(() => auth.set(null)).finally(() => setReady(true))
+    api.get('/auth/me').then((u) => { setUser(u); return api.get('/app-config').then(setCfg) }).catch(() => auth.set(null)).finally(() => setReady(true))
   }, [])
 
   if (!ready) return null
   return (
-    <AppCtx.Provider value={{ user, setUser, toast }}>
+    <AppCtx.Provider value={{ user, setUser: (u) => { setUser(u); if (u) api.get('/app-config').then(setCfg).catch(() => {}) }, toast, cfg }}>
       <Routes>
         <Route path="/login" element={user ? <Navigate to="/" /> : <Login />} />
         <Route path="/*" element={user ? <Shell /> : <Navigate to="/login" />} />
@@ -61,8 +63,9 @@ function Shell() {
   const [profile, setProfile] = useState(false)
   useEffect(() => { setMenu(false) }, [loc.pathname])
   useEffect(() => {
-    const load = () => Promise.all([api.get('/pmo/intakes'), api.get('/purchase-orders'), api.get('/my-day'), api.get('/whatsapp/threads')]).then(([i, p, d, w]) =>
+    const load = () => Promise.all([api.get('/pmo/intakes'), api.get('/purchase-orders'), api.get('/my-day'), api.get('/whatsapp/threads'), api.get('/exceptions'), api.get('/approvals')]).then(([i, p, d, w, ex, ap]) =>
       setCounts({ intakes: i.filter((x) => x.status === 'New').length, pos: p.filter((x) => x.overdue_follow_up).length,
+        ex: ex.summary.high, ap: ap.filter((a) => a.can_decide).length,
         today: d.follow_ups.filter((f) => f.bucket !== 'Upcoming').length, wa: w.filter((t) => t.awaiting_reply).length }))
       .catch(() => {})
     load()
@@ -96,6 +99,8 @@ function Shell() {
                 <Route path="/leaderboard" element={<Leaderboard />} />
                 <Route path="/conversations" element={<Conversations />} />
                 <Route path="/follow-ups" element={<FollowUps />} />
+                <Route path="/exceptions" element={<Exceptions />} />
+                <Route path="/approvals" element={<Approvals />} />
                 <Route path="/accounts" element={<Accounts />} />
                 <Route path="/accounts/:id" element={<AccountDetail />} />
                 <Route path="/deals" element={<Deals />} />

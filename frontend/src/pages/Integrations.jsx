@@ -1,18 +1,20 @@
 import { useState } from 'react'
 import { api, fmt } from '../api'
 import { Badge, FormModal, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
+import { Link } from 'react-router-dom'
 
 export default function Integrations() {
   const [s, reload] = useLoad('/integrations/status')
   const [events] = useLoad('/integrations/events?limit=150')
-  const [tab, setTab] = useState('Zoho')
+  const [tab, setTab] = useState('CRM & accounting')
   const { user } = useApp()
   if (!s) return <div className="empty">Loading…</div>
   return (
     <>
       <div className="page-head"><div><h1>Integrations</h1><p>How Project 360 talks to Zoho People, Zoho Analytics and any other system.</p></div></div>
-      <Tabs tabs={['Zoho', 'Calls & WhatsApp', 'Event log', ...(user.role === 'admin' ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
+      <Tabs tabs={['CRM & accounting', 'Zoho', 'Calls & WhatsApp', 'Event log', ...(user.role === 'admin' ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
       {tab === 'Calls & WhatsApp' && <CommsSetup s={s} />}
+      {tab === 'CRM & accounting' && <CoreSetup reload={reload} />}
       {tab === 'Zoho' && (
         <>
           <div className={`alert ${s.zoho_mode === 'live' ? 'ok' : 'info'}`}>
@@ -98,5 +100,36 @@ function CommsSetup({ s }) {
         </div>
       </div>
     </>
+  )
+}
+
+function CoreSetup({ reload }) {
+  const { cfg, user, toast } = useApp()
+  const act = useAction()
+  const [ents] = useLoad('/admin/entities')
+  const m = cfg.modes || {}
+  return (
+    <div className="grid g2">
+      <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Zoho CRM → Project 360</h2><Mode m={m.zoho_crm} /></div>
+        <p className="muted">CRM source of truth: <b>{cfg.crm_source === 'zoho_crm' ? 'Zoho CRM' : 'Project 360 CRM'}</b>. With Zoho CRM as the source, deals stay in Zoho; Closed-Won deals sync in every 15 minutes (or instantly by webhook) and land in the PMO inbox.</p>
+        <ol className="small" style={{ paddingLeft: 18, lineHeight: 1.7 }}>
+          <li>Set <span className="mono">CRM_SOURCE=zoho_crm</span>, <span className="mono">ZOHO_CRM_MODE=live</span>; the Zoho OAuth client needs scope <span className="mono">ZohoCRM.modules.READ</span>.</li>
+          <li>Zoho CRM → Workflow rule on Deals, "Stage is Closed Won" → Webhook <span className="mono">POST /api/webhooks/zoho-crm?token=…</span> with <span className="mono">deal_id</span>.</li>
+          <li>Owners are matched by email to Project 360 users; deals without an Account Head show up in Exceptions.</li>
+        </ol>
+        {['sales', 'pmo', 'admin'].includes(user.role) && <button onClick={async () => { const r = await act(() => api.post('/integrations/zoho-crm/sync')); toast(`Zoho CRM (${r.mode}): ${r.deals} deals, ${r.handed_to_pmo} handed to PMO`); reload() }}>Sync now</button>}
+      </div>
+      <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}><h2>Project 360 → Zoho Books / Xero</h2><Mode m={m.accounting} /></div>
+        <p className="muted">Project 360 validates the invoice (SOW, PO balance, reconciliation); the accounting system issues the legal invoice and tracks payment. Payments sync back hourly.</p>
+        <Table rows={ents} cols={[{ h: 'Entity', r: (e) => `${e.code} · ${e.name}` }, { h: 'Invoices issued in', r: (e) => ({ zoho_books: 'Zoho Books', xero: 'Xero' }[e.accounting_system] || 'Project 360') },
+          { h: 'Tax code', k: 'accounting_tax_code' }]} />
+        <ol className="small" style={{ paddingLeft: 18, lineHeight: 1.7, marginTop: 10 }}>
+          <li>Zoho Books: <span className="mono">ZOHO_BOOKS_ORG_ID</span>, Zoho OAuth scope <span className="mono">ZohoBooks.fullaccess.all</span>.</li>
+          <li>Xero: a custom connection (<span className="mono">XERO_CLIENT_ID / SECRET</span>) is simplest; Xero's rotating refresh tokens are stored in the database in OAuth mode.</li>
+          <li>Map each entity and its tax code in <Link to="/admin">Admin → Billing entities</Link>; then <span className="mono">ACCOUNTING_MODE=live</span>.</li>
+        </ol>
+        {['finance', 'admin'].includes(user.role) && <button onClick={async () => { const r = await act(() => api.post('/integrations/accounting/sync-payments')); toast(`Payments: ${r.checked} checked, ${r.marked_paid} paid`); reload() }}>Sync payments now</button>}
+      </div>
+    </div>
   )
 }

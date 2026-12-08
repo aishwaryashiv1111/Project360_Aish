@@ -47,6 +47,7 @@ function PoDrawer({ id, onClose }) {
         <div><span>Account</span><b>{p.account}</b></div><div><span>SOW</span><b><Link to={`/sows/${p.sow_id}`}>{p.sow_number}</Link></b></div>
         <div><span>Status</span><b><Badge s={p.status} /></b></div><div><span>Amount</span><b>{fmt.money(p.amount, p.currency)}</b></div>
         <div><span>PO number</span><b>{p.po_number || '—'}</b></div><div><span>Invoiced against PO</span><b>{fmt.money(p.consumed, p.currency)}</b></div>
+        <div><span>Valid to</span><b>{fmt.date(p.valid_to)}</b></div><div><span>Remaining</span><b>{fmt.money(p.remaining, p.currency)}</b></div>
       </div>
       {waiting && (
         <div className="grid g2" style={{ marginBottom: 16 }}>
@@ -69,6 +70,19 @@ function PoDrawer({ id, onClose }) {
             </div>
             <button className="primary" style={{ marginTop: 12 }} disabled={!rec.po_number} onClick={async () => { await act(() => api.post(`/purchase-orders/${id}/receive`, rec), 'PO received. Project is now Active and can be invoiced.'); onClose() }}>Mark received</button>
           </div>
+        </div>
+      )}
+      {p.status === 'Received' && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <h2>Change PO value or validity</h2>
+          <p className="small muted" style={{ marginTop: 0 }}>Changes to a received PO need Finance approval before they apply.</p>
+          <div className="form">
+            <label className="f">New amount ({p.currency})<input type="number" placeholder={p.amount} value={rec.amount ?? ''} onChange={(e) => setRec({ ...rec, amount: Number(e.target.value) })} /></label>
+            <label className="f">Valid to<input type="date" value={rec.valid_to || ''} onChange={(e) => setRec({ ...rec, valid_to: e.target.value })} /></label>
+            <label className="f full">Reason<input value={rec.reason || ''} placeholder="e.g. client issued a PO amendment for added scope" onChange={(e) => setRec({ ...rec, reason: e.target.value })} /></label>
+          </div>
+          <button className="primary" style={{ marginTop: 12 }} disabled={!rec.amount && !rec.valid_to}
+            onClick={async () => { const r = await act(() => api.put(`/purchase-orders/${id}`, rec)); act(async () => r, r.message || 'Saved'); setRec({}); reload() }}>Request change</button>
         </div>
       )}
       <h2>Chase history</h2>

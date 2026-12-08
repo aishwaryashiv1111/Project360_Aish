@@ -16,7 +16,15 @@ from .crud import apply, coerce
 router = APIRouter(prefix="/crm", tags=["crm"])
 ACCOUNT_FIELDS = ["name", "industry", "country", "website", "account_head_id", "entity_code", "procurement_system", "zoho_id"]
 DEAL_FIELDS = ["name", "account_id", "deal_type", "amount", "currency", "expected_close", "owner_id", "account_head_id",
-               "client_requester", "description", "zoho_id"]
+               "client_requester", "description", "zoho_id", "service_line"]
+
+
+def _zoho_managed(deal: Deal | None = None):
+    from ..config import settings
+    if deal is not None and deal.crm_source == "zoho_crm":
+        raise HTTPException(400, "This deal is managed in Zoho CRM; change it there and it syncs here")
+    if deal is None and settings.crm_source == "zoho_crm":
+        raise HTTPException(409, "Deals are managed in Zoho CRM. Create the deal there; Closed-Won deals sync in automatically.")
 CONTACT_FIELDS = ["account_id", "name", "email", "phone", "title", "whatsapp_opt_in", "do_not_record"]
 W = ("sales", "pmo")
 
@@ -160,9 +168,11 @@ def deal(deal_id: int, db: Session = Depends(get_db), user=Depends(current_user)
 
 @router.post("/deals")
 def create_deal(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
+    _zoho_managed()
     if not data.get("name") or not data.get("account_id"):
         raise HTTPException(422, "name and account_id are required")
     d = Deal(**coerce(Deal, data, DEAL_FIELDS))
+    d.crm_source = "project360"
     d.owner_id = d.owner_id or user.id
     if not d.account_head_id:
         acc = db.get(Account, d.account_id)
@@ -181,7 +191,10 @@ def create_deal(data: dict = Body(...), db: Session = Depends(get_db), user=Depe
 
 @router.put("/deals/{deal_id}")
 def update_deal(deal_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
-    d = apply(get_or_404(db, Deal, deal_id), data, DEAL_FIELDS)
+    d = get_or_404(db, Deal, deal_id)
+    if d.crm_source == "zoho_crm":
+        data = {k: v for k, v in data.items() if k in ("service_line", "account_head_id", "client_requester")}  # local enrichment only
+    d = apply(d, data, DEAL_FIELDS)
     if data.get("stage") and data["stage"] != d.stage:
         crm_service.change_stage(db, d, data["stage"], user)
     audit(db, user, "update", "Deal", d.id)
@@ -191,7 +204,9 @@ def update_deal(deal_id: int, data: dict = Body(...), db: Session = Depends(get_
 
 @router.post("/deals/{deal_id}/stage")
 def set_stage(deal_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
-    d = crm_service.change_stage(db, get_or_404(db, Deal, deal_id), data.get("stage"), user)
+    d = get_or_404(db, Deal, deal_id)
+    _zoho_managed(d)
+    d = crm_service.change_stage(db, d, data.get("stage"), user)
     audit(db, user, "stage", "Deal", d.id, {"stage": d.stage})
     db.commit()
     return deal_dict(db, d)

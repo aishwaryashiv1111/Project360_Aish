@@ -116,7 +116,7 @@ label.f { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); font-
 .flow .arrow { color: var(--ink-3); }
 
 .meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px 20px; }
-.meta div span { display: block; font-size: 11.5px; color: var(--ink-3); }
+.meta div > span { display: block; font-size: 11.5px; color: var(--ink-3); }
 .meta div b { font-weight: 600; }
 
 .kanban { display: grid; grid-template-columns: repeat(6, minmax(200px, 1fr)); gap: 12px; overflow-x: auto; }
@@ -222,3 +222,15 @@ label.f { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); font-
   .meta { grid-template-columns: repeat(2, 1fr); }
   .who { font-size: 12px; }
 }
+
+/* ---------- controls ---------- */
+.progress { height: 8px; background: #eef2f7; border-radius: 4px; overflow: hidden; margin-bottom: 12px; }
+.progress i { display: block; height: 100%; background: var(--accent); }
+.checklist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 13.5px; }
+.check input { width: auto; }
+.check.done span:first-of-type { color: var(--ink-3); text-decoration: line-through; }
+@media (max-width: 800px) { .checklist { grid-template-columns: 1fr; } }
+.kpi-link { text-decoration: none !important; color: inherit; }
+.kpi-link .card:hover { border-color: var(--accent); }
+a.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; text-decoration: none; }

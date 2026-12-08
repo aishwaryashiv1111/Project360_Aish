@@ -9,6 +9,8 @@ const k = (v) => `${Math.round(v / 1000)}k`
 export default function Dashboard() {
   const year = new Date().getFullYear()
   const [d] = useLoad(`/reports/dashboard?year=${year}`)
+  const [ex] = useLoad('/exceptions')
+  const [aps] = useLoad('/approvals')
   if (!d) return <div className="empty">Loading dashboard…</div>
   const K = d.kpis
   const m = (v) => fmt.money(v, d.currency)
@@ -29,6 +31,10 @@ export default function Dashboard() {
         <Kpi label="New PMO intakes" value={K.new_intakes} sub="closed-won deals awaiting PMO" warn={K.new_intakes > 0} />
         <Kpi label="POs awaiting client" value={K.pos_pending} sub={`${K.po_follow_ups_overdue} follow-up(s) overdue`} warn={K.po_follow_ups_overdue > 0} />
         <Kpi label="Active projects" value={K.active_projects} sub={`${K.sows_in_review} SOW(s) in approval / with client`} />
+        <Kpi label="Utilisation (this month)" value={fmt.pct(K.utilisation_pct)} sub="billable ÷ available days" warn={K.utilisation_pct < 75} />
+        <Kpi label="DSO" value={`${fmt.num(K.dso_days, 0)} days`} sub="days sales outstanding, 90-day basis" />
+        <Link to="/exceptions" className="kpi-link"><Kpi label="Exceptions" value={ex ? ex.summary.total : '…'} sub={ex ? `${ex.summary.high} high severity` : ''} warn={ex?.summary.high > 0} /></Link>
+        <Link to="/approvals" className="kpi-link"><Kpi label="Approvals waiting" value={aps ? aps.length : '…'} sub="rates, PO changes, write-offs" warn={aps?.length > 0} /></Link>
       </div>
       <div className="grid g3" style={{ gridTemplateColumns: '2fr 1fr', marginBottom: 16 }}>
         <div className="card">

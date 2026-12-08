@@ -21,7 +21,8 @@ integrations = APIRouter(prefix="/integrations", tags=["integrations"])
 admin = APIRouter(prefix="/admin", tags=["admin"])
 
 entities_router = crud_router(Entity, "/admin/entities", ["code", "name", "currency", "tax_name", "tax_rate", "invoice_prefix",
-                                                          "next_invoice_no", "payment_terms_days"], ("finance",), ("code", "name"))
+                                                          "next_invoice_no", "payment_terms_days", "accounting_system",
+                                                          "accounting_tax_code", "accounting_account_code"], ("finance",), ("code", "name"))
 fx_router = crud_router(FxRate, "/admin/fx-rates", ["currency", "rate_to_reporting"], ("finance",), ("currency", "rate_to_reporting"))
 ratecard_router = crud_router(RateCard, "/rate-cards", ["role", "location", "currency", "bill_rate_day", "cost_rate_day"],
                               ("finance", "pmo"), ("role",), order=RateCard.role)
@@ -36,7 +37,7 @@ def dashboard(year: int | None = None, db: Session = Depends(get_db), user=Depen
     d = report_service.dashboard(db, year or date.today().year)
     if user.role not in FINANCIAL_ROLES:  # same rule as /reports/pnl: no company financials for sales
         for k in ("revenue_ytd", "cost_ytd", "gross_margin_ytd", "margin_pct_ytd", "unbilled_wip", "margin_pct_incl_unbilled",
-                  "revenue_forecast", "receivables"):
+                  "revenue_forecast", "receivables", "dso_days", "utilisation_pct"):
             d["kpis"].pop(k, None)
         d.update(monthly=[], top_projects=[], aging=[], restricted=True)
     return d

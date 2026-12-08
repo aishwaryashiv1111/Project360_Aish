@@ -1,11 +1,11 @@
 """Management reporting: revenue, cost, P&L, pipeline, receivables. All in the reporting currency."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import (Account, Deal, Employee, ForecastLine, Invoice, PmoIntake, Project, PurchaseOrder, Sow, Timesheet, User)
+from ..models import (Account, Deal, Employee, ForecastLine, Invoice, PmoIntake, Project, PurchaseOrder, RosterEntry, Sow, Timesheet, User)
 from .common import fx, month_of, r2
 
 BILLED = ("Milestone Submitted", "GRN Approved", "Submitted", "Paid")
@@ -116,7 +116,7 @@ def pnl(db: Session, year: int | None = None) -> dict:
         frev, fcost = a["revenue_forecast"], a["cost_forecast"]
         projects.append({
             "project_id": pid, "project_code": p.code, "project": p.name, "account": accounts[p.account_id].name,
-            "entity": p.entity_code, "status": p.status, "contract_value": r2(a["contract_value"]),
+            "entity": p.entity_code, "status": p.status, "service_line": p.service_line or "Unassigned", "contract_value": r2(a["contract_value"]),
             "revenue": r2(rev), "cost": r2(cost), "gross_margin": r2(rev - cost), "margin_pct": r2((rev - cost) / rev * 100) if rev else 0,
             "revenue_forecast": r2(frev), "cost_forecast": r2(fcost), "margin_forecast": r2(frev - fcost),
             "margin_pct_forecast": r2((frev - fcost) / frev * 100) if frev else 0,
@@ -140,7 +140,96 @@ def pnl(db: Session, year: int | None = None) -> dict:
     tot["margin_pct"] = r2(tot["gross_margin"] / tot["revenue"] * 100) if tot["revenue"] else 0
     tot["margin_pct_forecast"] = r2(tot["margin_forecast"] / tot["revenue_forecast"] * 100) if tot["revenue_forecast"] else 0
     return {"currency": settings.reporting_currency, "year": year, "totals": tot, "projects": projects,
-            "by_account": roll("account"), "by_entity": roll("entity")}
+            "by_account": roll("account"), "by_entity": roll("entity"), "by_service_line": roll("service_line"),
+            "cost_by_location": cost_breakdown(db, months)}
+
+
+def cost_breakdown(db: Session, months: set | None) -> list[dict]:
+    """Delivery cost split by employee location (UK / India / ...) and employee vs contractor."""
+    emps = {e.id: e for e in db.query(Employee).all()}
+    agg = defaultdict(lambda: {"days": 0.0, "cost": 0.0})
+    for t in db.query(Timesheet).filter(Timesheet.sow_id.isnot(None)):
+        if months and month_of(t.work_date) not in months:
+            continue
+        e = emps.get(t.employee_id)
+        if not e:
+            continue
+        days = t.hours / settings.hours_per_day
+        k = (e.location or "Unknown", e.employment_type or "Employee")
+        agg[k]["days"] += days
+        agg[k]["cost"] += fx(db, days * e.cost_rate_day, e.cost_currency)
+    return [{"location": k[0], "employment_type": k[1], "days": r2(v["days"]), "cost": r2(v["cost"])} for k, v in sorted(agg.items())]
+
+
+def utilisation(db: Session, month: str) -> dict:
+    """Billable days (timesheets mapped to a SOW) over available days (working days - holidays - leave)."""
+    from ..models import Holiday, Leave
+    from .common import month_bounds, month_days
+    start, end = month_bounds(month)
+    last = min(end, date.today()) if start <= date.today() else end
+    hols = {(h.location, h.day) for h in db.query(Holiday).filter(Holiday.day >= start, Holiday.day <= end)}
+    leave = defaultdict(float)
+    for lv in db.query(Leave).filter(Leave.day >= start, Leave.day <= last):
+        leave[lv.employee_id] += lv.days
+    hours = defaultdict(lambda: {"billable": 0.0, "other": 0.0})
+    for t in db.query(Timesheet).filter(Timesheet.work_date >= start, Timesheet.work_date <= last):
+        hours[t.employee_id]["billable" if t.sow_id else "other"] += t.hours
+    rows = []
+    for e in db.query(Employee).filter(Employee.active.is_(True)):
+        if e.id not in hours and not db.query(RosterEntry).filter(RosterEntry.employee_id == e.id).first():
+            continue  # bench staff without any record this month are left out rather than shown as 0%
+        avail = sum(1 for d in month_days(month) if d <= last and d.weekday() < 5 and (e.location, d) not in hols) - leave.get(e.id, 0)
+        bill = hours[e.id]["billable"] / settings.hours_per_day
+        rows.append({"employee_id": e.id, "name": e.name, "emp_code": e.emp_code, "location": e.location,
+                     "employment_type": e.employment_type or "Employee", "available_days": r2(max(avail, 0)),
+                     "billable_days": r2(bill), "non_billable_days": r2(hours[e.id]["other"] / settings.hours_per_day),
+                     "utilisation_pct": r2(bill / avail * 100) if avail > 0 else 0})
+    def avg(rs):
+        a = sum(r["available_days"] for r in rs)
+        return r2(sum(r["billable_days"] for r in rs) / a * 100) if a else 0
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(r["location"], r["employment_type"])].append(r)
+    return {"month": month, "through": last.isoformat(), "team_pct": avg(rows),
+            "by_group": [{"location": k[0], "employment_type": k[1], "people": len(v), "utilisation_pct": avg(v)} for k, v in sorted(groups.items())],
+            "people": sorted(rows, key=lambda r: r["utilisation_pct"])}
+
+
+def budget_vs_actual(db: Session, year: int) -> dict:
+    from ..models import Budget
+    months = _months(year)
+    actual = {r["month"]: r for r in monthly(db, year)}
+    budgets = defaultdict(lambda: {"revenue": 0.0, "cost": 0.0})
+    by_line = defaultdict(lambda: {"revenue_budget": 0.0, "cost_budget": 0.0, "revenue_actual": 0.0, "cost_actual": 0.0})
+    for b in db.query(Budget).filter(Budget.year == year):
+        m = f"{year}-{b.month:02d}"
+        budgets[m]["revenue"] += b.revenue
+        budgets[m]["cost"] += b.cost
+        by_line[b.service_line]["revenue_budget"] += b.revenue
+        by_line[b.service_line]["cost_budget"] += b.cost
+    p = pnl(db, year)
+    for r in p["by_service_line"]:
+        by_line[r["service_line"]]["revenue_actual"] += r.get("revenue", 0) + r.get("unbilled", 0)
+        by_line[r["service_line"]]["cost_actual"] += r.get("cost", 0)
+    rows = []
+    for m in months:
+        a = actual[m]
+        ra = a["revenue_actual"] + a["revenue_unbilled"]
+        rows.append({"month": m, "revenue_budget": r2(budgets[m]["revenue"]), "revenue_actual": r2(ra),
+                     "revenue_variance": r2(ra - budgets[m]["revenue"]), "cost_budget": r2(budgets[m]["cost"]),
+                     "cost_actual": r2(a["cost_actual"]), "cost_variance": r2(a["cost_actual"] - budgets[m]["cost"])})
+    ytd = [r for r in rows if r["month"] <= date.today().strftime("%Y-%m")]
+    return {"currency": settings.reporting_currency, "year": year, "months": rows,
+            "ytd": {k: r2(sum(r[k] for r in ytd)) for k in ("revenue_budget", "revenue_actual", "cost_budget", "cost_actual")},
+            "by_service_line": [{"service_line": k, **{x: r2(y) for x, y in v.items()}} for k, v in sorted(by_line.items())]}
+
+
+def dso(db: Session, days: int = 90) -> float:
+    """Days sales outstanding = receivables / invoiced revenue in the last N days x N."""
+    since = date.today() - timedelta(days=days)
+    billed = sum(fx(db, i.total, i.currency) for i in db.query(Invoice).filter(Invoice.status.in_(BILLED), Invoice.issue_date >= since))
+    ar = sum(fx(db, i.total, i.currency) for i in db.query(Invoice).filter(Invoice.status == "Submitted"))
+    return r2(ar / billed * days) if billed else 0.0
 
 
 def pipeline(db: Session) -> dict:
@@ -199,7 +288,7 @@ def receivables(db: Session) -> dict:
         from ..models import Milestone
         for ms in db.query(Milestone).filter(Milestone.sow_id == ms_sow.id, Milestone.status == "Completed"):
             unbilled.append({"sow_number": ms_sow.number, "milestone": ms.name, "amount": ms.amount, "currency": ms_sow.currency})
-    return {"currency": settings.reporting_currency, "aging": [{"bucket": k, "amount": r2(v)} for k, v in buckets.items()],
+    return {"currency": settings.reporting_currency, "dso_days": dso(db), "aging": [{"bucket": k, "amount": r2(v)} for k, v in buckets.items()],
             "invoices": items, "pending_pos": pos, "unbilled_milestones": unbilled}
 
 
@@ -214,7 +303,8 @@ def dashboard(db: Session, year: int) -> dict:
             "revenue_ytd": p["totals"]["revenue"], "cost_ytd": p["totals"]["cost"], "gross_margin_ytd": p["totals"]["gross_margin"],
             "margin_pct_ytd": p["totals"]["margin_pct"], "unbilled_wip": p["totals"]["unbilled"],
             "margin_pct_incl_unbilled": p["totals"]["margin_pct_incl_unbilled"], "revenue_forecast": p["totals"]["revenue_forecast"],
-            "receivables": r2(sum(a["amount"] for a in rec["aging"])),
+            "receivables": r2(sum(a["amount"] for a in rec["aging"])), "dso_days": rec["dso_days"],
+            "utilisation_pct": utilisation(db, date.today().strftime("%Y-%m"))["team_pct"],
             "pos_pending": len(rec["pending_pos"]), "po_follow_ups_overdue": sum(1 for x in rec["pending_pos"] if x["overdue_follow_up"]),
             "new_intakes": db.query(PmoIntake).filter(PmoIntake.status == "New").count(),
             "active_projects": db.query(Project).filter(Project.status == "Active").count(),

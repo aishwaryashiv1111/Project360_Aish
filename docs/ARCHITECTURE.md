@@ -12,6 +12,18 @@
 | Dev environment | GitHub Codespaces (devcontainer + Docker Compose with Postgres) |
 | CI | GitHub Actions: backend tests + frontend build |
 
+## Target architecture (agreed Dec 2026)
+
+Project 360 is the commercial and PMO control layer inside the existing Zoho estate, in place of the Zoho Creator + Zoho Projects build proposed in the SLT deck.
+
+| System | Role | Direction |
+|---|---|---|
+| Zoho CRM | Deals and accounts (sales source of truth) | in: Closed-Won deals via webhook + 15-minute sync |
+| Zoho People | Timesheets, employees | in: time logs / CTR |
+| Project 360 | SOW / PO control, PMO inbox, forecast, reconciliation, exceptions, approvals, billing queue | — |
+| Zoho Books (India) / Xero (UK) | Legal invoice, receivables, cash | out: invoices; in: payment status |
+| Zoho Analytics | Management dashboards | out: deals, projects, invoices, P&L |
+
 ## Logical view
 
 ```

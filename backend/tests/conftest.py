@@ -1,0 +1,7 @@
+import os
+import tempfile
+
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{tempfile.mkdtemp()}/test.db")
+os.environ["SEED_DEMO"] = "true"
+os.environ["SCHEDULER"] = "off"
+os.environ.setdefault("JWT_SECRET", "test-secret-key-that-is-long-enough-123")

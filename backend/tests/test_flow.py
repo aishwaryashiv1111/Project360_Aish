@@ -103,7 +103,8 @@ def test_full_lead_to_cash(c):
     c.post(f"/api/purchase-orders/{po['id']}/receive", json={"po_number": "ARIBA-1", "amount": 100000}, headers=pmo)
     r = c.post("/api/invoices/monthly", json={"sow_id": sow["id"], "month": "2026-11"}, headers=fin)
     assert r.status_code == 400 and "exceeds remaining PO" in r.json()["detail"]
-    c.put(f"/api/purchase-orders/{po['id']}", json={"amount": 150000}, headers=fin)
+    ch = c.put(f"/api/purchase-orders/{po['id']}", json={"amount": 150000}, headers=fin).json()
+    c.post(f"/api/approvals/{ch['approval_id']}/decide", json={"approve": True}, headers=login(c, "cfo"))  # PO change approved
     inv = c.post("/api/invoices/monthly", json={"sow_id": sow["id"], "month": "2026-11"}, headers=fin).json()
     assert inv["subtotal"] == 105000 and inv["tax_rate"] == 18 and inv["total"] == 123900
 
@@ -112,7 +113,7 @@ def test_full_lead_to_cash(c):
     c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Milestone Submitted", "fieldglass_ref": "FG-MS-1"}, headers=fin)
     c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "GRN Approved"}, headers=fin)
     sub = c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Submitted", "ariba_ref": "AR-1"}, headers=fin).json()
-    assert sub["number"].startswith("SIN-") and sub["due_date"]
+    assert sub["accounting_system"] == "zoho_books" and sub["number"] == sub["accounting_number"] and sub["due_date"]  # India entity: Zoho Books issues it
 
     pnl = c.get("/api/reports/pnl", headers=fin).json()
     row = next(p for p in pnl["projects"] if p["project_id"] == project_id)

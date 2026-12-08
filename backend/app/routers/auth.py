@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -10,11 +10,28 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 users = APIRouter(prefix="/users", tags=["users"])
 
 
+_failures: dict[str, list[float]] = {}
+MAX_FAILURES, WINDOW = 5, 15 * 60
+
+
 @router.post("/login")
-def login(data: dict = Body(...), db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == (data.get("email") or "").lower().strip()).first()
+def login(request: Request, data: dict = Body(...), db: Session = Depends(get_db)):
+    import time
+    from ..config import settings
+    email = (data.get("email") or "").lower().strip()
+    key = f"{request.client.host if request.client else '-'}|{email}"
+    recent = [t for t in _failures.get(key, []) if t > time.time() - WINDOW]
+    if len(recent) >= MAX_FAILURES:  # slow down password guessing
+        raise HTTPException(429, "Too many failed sign-ins. Try again in 15 minutes.")
+    user = db.query(User).filter(User.email == email).first()
     if not user or not user.active or not verify_password(data.get("password") or "", user.password_hash):
+        _failures[key] = recent + [time.time()]
         raise HTTPException(401, "Invalid email or password")
+    if settings.sso_only and user.role != "admin":
+        raise HTTPException(403, f"Use 'Sign in with {settings.sso_label}'. Password sign-in is reserved for admins.")
+    _failures.pop(key, None)
+    audit(db, user, "login", "User", user.id)
+    db.commit()
     return {"token": create_token(user), "user": user.to_dict()}
 
 

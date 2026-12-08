@@ -22,7 +22,8 @@ function CrudTab({ path, cols, fields, title, initial = {} }) {
 export default function Admin() {
   const { user } = useApp()
   const [tab, setTab] = useState('Rate card')
-  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', 'Follow-up rules', 'WhatsApp templates', ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
+  const { cfg } = useApp()
+  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', 'Budgets', 'Follow-up rules', 'WhatsApp templates', ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
   return (
     <>
       <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>
@@ -35,16 +36,22 @@ export default function Admin() {
           { k: 'cost_rate_day', label: 'Cost rate / day', type: 'number', required: true }]} />}
       {tab === 'Employees' && <CrudTab path="/employees" title="employee" initial={{ location: 'India', cost_currency: 'GBP', active: true }}
         cols={[{ h: 'Code', k: 'emp_code' }, { h: 'Name', k: 'name' }, { h: 'Designation', k: 'designation' }, { h: 'Location', k: 'location' },
-          { h: 'Cost / day', n: 1, r: (e) => fmt.money(e.cost_rate_day, e.cost_currency) }, { h: 'Status', r: (e) => <Badge s={e.active ? 'Active' : 'Inactive'} tone={e.active ? 'green' : ''} /> }]}
+          { h: 'Type', r: (e) => e.employment_type || 'Employee' }, { h: 'Cost / day', n: 1, r: (e) => fmt.money(e.cost_rate_day, e.cost_currency) }, { h: 'Status', r: (e) => <Badge s={e.active ? 'Active' : 'Inactive'} tone={e.active ? 'green' : ''} /> }]}
         fields={[{ k: 'emp_code', label: 'Employee ID', required: true }, { k: 'name', label: 'Name', required: true }, { k: 'email', label: 'Email' }, { k: 'designation', label: 'Designation' },
           { k: 'location', label: 'Location', type: 'select', options: ['India', 'UK', 'USA', 'UAE'].map((x) => ({ v: x, l: x })) }, { k: 'cost_rate_day', label: 'Cost / day', type: 'number' },
-          { k: 'cost_currency', label: 'Cost currency', type: 'select', options: CURRENCIES }, { k: 'zoho_id', label: 'Zoho People id' }, { k: 'active', label: 'Active', type: 'checkbox' }]} />}
+          { k: 'cost_currency', label: 'Cost currency', type: 'select', options: CURRENCIES }, { k: 'zoho_id', label: 'Zoho People id' },
+          { k: 'employment_type', label: 'Type', type: 'select', options: [{ v: 'Employee', l: 'Employee' }, { v: 'Contractor', l: 'Contractor' }] },
+          { k: 'active', label: 'Active', type: 'checkbox' }]} />}
       {tab === 'Billing entities & tax' && <CrudTab path="/admin/entities" title="entity"
         cols={[{ h: 'Code', k: 'code' }, { h: 'Name', k: 'name' }, { h: 'Currency', k: 'currency' }, { h: 'Tax', r: (e) => `${e.tax_name} ${e.tax_rate}%` },
-          { h: 'Invoice prefix', k: 'invoice_prefix' }, { h: 'Next no.', n: 1, k: 'next_invoice_no' }, { h: 'Terms', n: 1, r: (e) => `${e.payment_terms_days} d` }]}
+          { h: 'Invoices issued in', r: (e) => ({ zoho_books: 'Zoho Books', xero: 'Xero' }[e.accounting_system] || 'Project 360') },
+          { h: 'Terms', n: 1, r: (e) => `${e.payment_terms_days} d` }]}
         fields={[{ k: 'code', label: 'Code', required: true }, { k: 'name', label: 'Legal name', required: true }, { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES },
           { k: 'tax_name', label: 'Tax name' }, { k: 'tax_rate', label: 'Tax rate %', type: 'number' }, { k: 'invoice_prefix', label: 'Invoice prefix' },
-          { k: 'next_invoice_no', label: 'Next invoice number', type: 'number' }, { k: 'payment_terms_days', label: 'Payment terms (days)', type: 'number' }]} />}
+          { k: 'next_invoice_no', label: 'Next invoice number (only if no accounting system)', type: 'number' }, { k: 'payment_terms_days', label: 'Payment terms (days)', type: 'number' },
+          { k: 'accounting_system', label: 'Accounting system', type: 'select', options: [{ v: 'zoho_books', l: 'Zoho Books' }, { v: 'xero', l: 'Xero' }, { v: 'none', l: 'None (Project 360 numbers)' }] },
+          { k: 'accounting_tax_code', label: 'Tax code', help: 'Zoho Books tax_id, or Xero TaxType (e.g. OUTPUT2 = UK 20% VAT)' },
+          { k: 'accounting_account_code', label: 'Xero sales account code', placeholder: '200' }]} />}
       {tab === 'FX rates' && <CrudTab path="/admin/fx-rates" title="FX rate"
         cols={[{ h: 'Currency', k: 'currency' }, { h: 'Rate to reporting currency', n: 1, k: 'rate_to_reporting' }, { h: 'Updated', r: (r) => fmt.date(r.created_at) }]}
         fields={[{ k: 'currency', label: 'Currency', required: true }, { k: 'rate_to_reporting', label: '1 unit = x GBP', type: 'number', required: true }]} />}
@@ -54,6 +61,13 @@ export default function Admin() {
           { k: 'title', label: 'Title (drives reconciliation sign-off)', type: 'select', options: TITLES }, { k: 'password', label: 'Password (set / reset)', type: 'password' },
           { k: 'phone', label: 'Phone for the dialer (rings first)', placeholder: '+91 98xxxxxxxx' },
           { k: 'active', label: 'Active', type: 'checkbox' }]} />}
+      {tab === 'Budgets' && <>
+        <p className="muted">Monthly revenue and cost budget per service line, in the reporting currency. Compared with actuals in Reports → Budget vs actual.</p>
+        <CrudTab path="/budgets" title="budget line" initial={{ year: new Date().getFullYear(), month: new Date().getMonth() + 1 }}
+          cols={[{ h: 'Year', k: 'year' }, { h: 'Month', k: 'month' }, { h: 'Service line', k: 'service_line' }, { h: 'Revenue', n: 1, r: (b) => fmt.money(b.revenue) }, { h: 'Cost', n: 1, r: (b) => fmt.money(b.cost) }]}
+          fields={[{ k: 'year', label: 'Year', type: 'number', required: true }, { k: 'month', label: 'Month (1-12)', type: 'number', required: true },
+            { k: 'service_line', label: 'Service line', type: 'select', required: true, options: cfg.service_lines.map((x) => ({ v: x, l: x })) },
+            { k: 'revenue', label: 'Revenue budget', type: 'number' }, { k: 'cost', label: 'Cost budget', type: 'number' }]} /></>}
       {tab === 'Follow-up rules' && <>
         <p className="muted">Custom cadence: when a deal enters a stage, a follow-up is created for its Account Head after the set number of days, optionally repeating until the deal closes. Use <span className="mono">{'{deal}'}</span> in the title.</p>
         <CrudTab path="/follow-up-rules" title="rule" initial={{ stage: 'Proposal', days_after: 2, channel: 'Call', active: true }}

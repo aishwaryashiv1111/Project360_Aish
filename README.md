@@ -1,6 +1,14 @@
 # Project 360
 
-Sandhata's Lead-to-Cash platform. It replaces Zoho CRM and the manual SOW / PO / timesheet / invoicing work in the PMO and Finance teams.
+Sandhata's commercial and PMO control layer. It sits in the existing Zoho estate (target architecture agreed with the SLT): Closed-Won deals come in from **Zoho CRM**, timesheets from **Zoho People**, invoices go out to **Zoho Books (India) / Xero (UK)**, and reporting feeds **Zoho Analytics**. Project 360 automates everything in between: SOWs, POs, forecasts, month-end reconciliation, exceptions and approvals. It can also run its own CRM (`CRM_SOURCE=project360`).
+
+```
+Zoho CRM ──deals──▶ ┌──────────── Project 360 ────────────┐ ──invoices──▶ Zoho Books / Xero
+Zoho People ─hours─▶ │ SOW & PO control · PMO inbox & forecast│ ◀──payments──
+                     │ timesheet reconciliation · exceptions   │ ──reporting──▶ Zoho Analytics
+                     │ approvals · validated billing queue     │
+                     └─────────────────────────────────────────┘
+```
 
 ```
 CRM deal ─▶ Closed-Won ─▶ PMO inbox ─▶ SOW (from template) ─▶ review ─▶ signed
@@ -26,7 +34,13 @@ CRM deal ─▶ Closed-Won ─▶ PMO inbox ─▶ SOW (from template) ─▶ re
 | **WhatsApp** | Meta WhatsApp Cloud API: send from the deal/contact, incoming replies synced to the contact and deal, 24-hour rule and opt-in enforced, approved templates |
 | **Follow-ups** | One-off, recurring (custom cadence), from call outcomes, or automatic stage rules (e.g. "chase proposal every 7 days"); auto-stop when the deal closes |
 | **Leaderboard** | Live ranking of Account Heads by revenue won and activity points (calls, WhatsApp, meetings, follow-ups), by week / month / quarter / year |
-| **Integrations** | Zoho People, Zoho Analytics, Exotel, WhatsApp, event log, HMAC-signed webhooks, REST API (`/api/docs`) |
+| **Zoho CRM in** | Closed-Won deals (and accounts) sync from Zoho CRM every 15 minutes or instantly by webhook, straight into the PMO inbox; Zoho-managed deals are read-only here |
+| **Accounting out** | Validated invoices posted to Zoho Books or Xero per billing entity (legal number from the accounting system); payment status synced back; DSO |
+| **Exceptions** | One list of what needs attention (missing/unapproved time, unmapped job codes, no PO, PO low or expiring, SOW expiring or overrun, below-rate-card prices, overdue invoices, invoice vs forecast, onboarding gaps); daily email digest per team |
+| **Approvals** | Maker-checker: prices below the rate card, changes to a received PO, invoice write-offs |
+| **Onboarding** | Per-project checklist from deal to "ready for billing"; data-driven steps tick themselves |
+| **Management reporting** | P&L by project, account, entity and service line; cost by UK / India and employee / contractor; utilisation; budget vs actual; DSO |
+| **Integrations** | Zoho CRM, Zoho People, Zoho Analytics, Zoho Books, Xero, Exotel, WhatsApp, event log, HMAC-signed webhooks, REST API (`/api/docs`) |
 
 Requirements and design: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
@@ -90,6 +104,10 @@ Both run in **simulated mode** until credentials are added, so every screen can 
 - **Callbacks:** set `PUBLIC_BASE_URL` to a public HTTPS address of the API (in Codespaces: make port 8000 public and use its address). Without it, calls still complete because the app polls Exotel, but incoming WhatsApp messages need the webhook.
 
 When the credentials are present, `scripts/start-dev.sh` switches that integration to live mode automatically.
+
+## Run it in production
+
+See [docs/OPERATIONS.md](docs/OPERATIONS.md): hosting, production settings (the app refuses unsafe ones when `ENVIRONMENT=production`), Microsoft / Google single sign-on, backups and restore (`scripts/backup.sh`), switching each integration to live, and the security checklist.
 
 ## Migrate from Zoho CRM
 

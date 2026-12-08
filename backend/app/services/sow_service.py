@@ -84,6 +84,9 @@ def transition(db: Session, sow: Sow, to: str, user: User, comment: str | None =
         raise HTTPException(400, f"Cannot move SOW from {sow.status} to {to}")
     if to == "Approved" and user.role not in ("finance", "admin", "pmo"):
         raise HTTPException(403, "Only PMO/Finance can approve a SOW")
+    if to in ("Approved", "Sent to Client", "Signed"):
+        from .controls import assert_rates_cleared
+        assert_rates_cleared(db, sow)
     if to == "Signed" and not (fieldglass_sow_id or sow.fieldglass_sow_id or comment):
         raise HTTPException(400, "Record the client reference (e.g. Fieldglass SOW ID) or a comment when marking Signed")
     if fieldglass_sow_id:

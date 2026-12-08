@@ -37,7 +37,7 @@ def create_handoff(db: Session, payload: dict):
         return
     account = db.get(Account, deal.account_id)
     project = Project(code=f"TMP-{deal.id}", name=deal.name, account_id=deal.account_id, deal_id=deal.id,
-                      currency=deal.currency, entity_code=account.entity_code if account else "UK")
+                      currency=deal.currency, entity_code=account.entity_code if account else "UK", service_line=deal.service_line)
     db.add(project)
     db.flush()
     project.code = f"P360-{datetime.utcnow():%Y}-{project.id:04d}"

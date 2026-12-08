@@ -13,7 +13,7 @@ router = APIRouter(tags=["timesheets"])
 PMO = ("pmo",)
 
 employees_router = crud_router(Employee, "/employees", ["emp_code", "name", "email", "designation", "location", "cost_rate_day",
-                                                         "cost_currency", "zoho_id", "active"], PMO + ("finance",), ("emp_code", "name"), order=Employee.name)
+                                                         "cost_currency", "zoho_id", "active", "employment_type"], PMO + ("finance",), ("emp_code", "name"), order=Employee.name)
 holidays_router = crud_router(Holiday, "/holidays", ["location", "day", "name"], PMO, ("location", "day", "name"), order=Holiday.day)
 leaves_router = crud_router(Leave, "/leaves", ["employee_id", "day", "days", "leave_type"], PMO, ("employee_id", "day"), order=Leave.day)
 

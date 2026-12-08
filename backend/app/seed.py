@@ -49,10 +49,14 @@ def seed(db: Session):
     ]}
     db.add_all(users.values())
     db.add_all([
-        Entity(code="UK", name="Sandhata Technologies (UK)", currency="GBP", tax_name="VAT", tax_rate=20, invoice_prefix="SUK"),
-        Entity(code="US", name="Sandhata Technologies (USA)", currency="USD", tax_name="Sales Tax", tax_rate=0, invoice_prefix="SUS"),
-        Entity(code="IN", name="Sandhata Technologies (India)", currency="INR", tax_name="GST", tax_rate=18, invoice_prefix="SIN"),
-        Entity(code="AE", name="Sandhata Technologies (UAE)", currency="AED", tax_name="VAT", tax_rate=5, invoice_prefix="SAE"),
+        Entity(code="UK", name="Sandhata Technologies (UK)", currency="GBP", tax_name="VAT", tax_rate=20, invoice_prefix="SUK",
+               accounting_system="xero", accounting_tax_code="OUTPUT2", accounting_account_code="200"),
+        Entity(code="US", name="Sandhata Technologies (USA)", currency="USD", tax_name="Sales Tax", tax_rate=0, invoice_prefix="SUS",
+               accounting_system="xero", accounting_account_code="200"),
+        Entity(code="IN", name="Sandhata Technologies (India)", currency="INR", tax_name="GST", tax_rate=18, invoice_prefix="SIN",
+               accounting_system="zoho_books"),
+        Entity(code="AE", name="Sandhata Technologies (UAE)", currency="AED", tax_name="VAT", tax_rate=5, invoice_prefix="SAE",
+               accounting_system="zoho_books"),
     ])
     db.add_all([FxRate(currency=c, rate_to_reporting=r) for c, r in
                 [("GBP", 1), ("USD", 0.79), ("EUR", 0.85), ("INR", 0.0094), ("AED", 0.215)]])
@@ -188,7 +192,11 @@ def seed(db: Session):
 
     # --- timesheets via the (mock) Zoho connector, then month-end reconciliations
     db.flush()
-    for m in ["2026-09", "2026-10", "2026-11"]:
+    demo_months, d = [], date(2026, 9, 1)
+    while d <= date.today():  # Sep 2026 up to the current month (mock CTR stops at yesterday)
+        demo_months.append(d.strftime("%Y-%m"))
+        d = date(d.year + d.month // 12, d.month % 12 + 1, 1)
+    for m in demo_months:
         zoho.ingest_ctr(db, zoho._mock_ctr(db, m), "zoho_people")
     # a line with a job code nobody has mapped yet, to show the exception
     db.add(Timesheet(employee_id=E["SAN1005"].id, staff_name="Arjun Das", emp_code="SAN1005", work_date=date(2026, 11, 27), hours=4,
@@ -315,4 +323,60 @@ def seed_sales_reference(db: Session, demo: bool = True):
                             contact_id=ct.id if ct else None, channel=rnd.choice(["Call", "WhatsApp", "Meeting", "Email"]), due_at=due,
                             status="Done" if done else "Open", done_at=due if done else None, outcome="Done" if done else None,
                             repeat_every_days=7 if i == 7 else None, source="manual"))
+    db.commit()
+
+
+def seed_target_reference(db: Session, demo: bool = True):
+    """Target-architecture reference data. Idempotent and safe on an existing database: fills only empty fields."""
+    from .models import Budget, Deal, Employee, ForecastLine, Project, Sow, SERVICE_LINES
+    from .services import controls
+
+    defaults = {"UK": ("xero", "OUTPUT2", "200"), "US": ("xero", None, "200"), "IN": ("zoho_books", None, None), "AE": ("zoho_books", None, None)}
+    for e in db.query(Entity):
+        if e.accounting_system is None and e.code in defaults:
+            e.accounting_system, e.accounting_tax_code, e.accounting_account_code = defaults[e.code]
+    for e in db.query(Employee).filter(Employee.employment_type.is_(None)):
+        e.employment_type = "Employee"
+    for d in db.query(Deal).filter(Deal.crm_source.is_(None)):
+        d.crm_source = "project360"
+    for p in db.query(Project):
+        controls.ensure_onboarding(db, p)
+    for fl in db.query(ForecastLine).filter(ForecastLine.rate_status.is_(None)):
+        sow = db.get(Sow, fl.sow_id)
+        if sow and sow.status == "Signed":
+            fl.rate_status = "Standard"  # already contracted: not re-checked
+        else:
+            controls.check_rate(db, fl, None)
+    if not demo:
+        db.commit()
+        return
+
+    lines = {"Vodafone UK": "Integration", "Northbridge Bank": "Integration", "Helios Energy": "Agentic Operations and Automation",
+             "Arcadia Insurance": "Digital Transformation"}
+    for p in db.query(Project).filter(Project.service_line.is_(None)):
+        p.service_line = lines.get(p.account.name)
+    for d in db.query(Deal).filter(Deal.service_line.is_(None)):
+        d.service_line = lines.get(d.account.name)
+    contractor = db.query(Employee).filter(Employee.emp_code == "SAN1007").first()
+    if contractor and contractor.employment_type == "Employee" and not db.query(Budget).first():
+        contractor.employment_type = "Contractor"
+    year = date.today().year
+    if not db.query(Budget).filter(Budget.year == year).first():
+        plan = {"Integration": (42000, 19000), "Agentic Operations and Automation": (6000, 2500),
+                "Digital Transformation": (4000, 1600), "DevSecOps and Cloud": (3000, 1200)}
+        for m in range(9 if year == 2026 else 1, 13):  # demo data starts in September 2026
+            for sl in SERVICE_LINES:
+                rev, cost = plan[sl]
+                db.add(Budget(year=year, month=m, service_line=sl, revenue=rev, cost=cost))
+    from .models import PurchaseOrder, RateCard, Approval
+    vf_po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == "ARIBA-PO-4500981234").first()
+    if vf_po and not vf_po.valid_to:
+        vf_po.valid_to = date(2027, 3, 31)
+    if not db.query(Approval).first():
+        ext = db.query(Sow).filter(Sow.sow_type == "Extension", Sow.status == "Draft").first()
+        qa = db.query(ForecastLine).filter(ForecastLine.sow_id == ext.id, ForecastLine.role == "QA Automation Engineer").first() if ext else None
+        lead = db.query(User).filter(User.email == "sowlead@sandhata.com").first()
+        if qa and lead:
+            qa.bill_rate_day = 210  # client asked for a discount on the extension: below the 230 rate card
+            controls.check_rate(db, qa, lead)
     db.commit()

@@ -129,6 +129,7 @@ function ForecastTab({ s, reload }) {
   const chart = F.months.map((r) => ({ month: fmt.month(r.month), Revenue: r.revenue, Cost: r.cost, 'Margin %': r.margin_pct }))
   return (
     <>
+      {s.forecast_lines.some((f) => ['Pending', 'Rejected'].includes(f.rate_status)) && <div className="alert">Some day rates are below the rate card. Finance must approve them (Approvals) before this SOW can be approved or sent.</div>}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <div className="card kpi"><div className="label">Total mandays</div><div className="value">{fmt.num(F.total_mandays)}</div></div>
         <div className="card kpi"><div className="label">Forecast revenue</div><div className="value">{fmt.money(F.revenue, s.currency)}</div>
@@ -153,7 +154,9 @@ function ForecastTab({ s, reload }) {
                 const emp = emps?.find((e) => e.id === f.employee_id)
                 return (
                   <tr key={f.id}>
-                    <td><b>{f.role}</b><div className="small muted">{emp ? emp.name : 'Unnamed'} · {f.location}</div></td>
+                    <td><b>{f.role}</b><div className="small muted">{emp ? emp.name : 'Unnamed'} · {f.location}</div>
+                      {['Pending', 'Approved', 'Rejected'].includes(f.rate_status) && <span className={`badge ${f.rate_status === 'Approved' ? 'green' : f.rate_status === 'Rejected' ? 'red' : 'amber'}`}
+                        title={`Rate card ${fmt.num(f.standard_rate_day, 0)}/day`}>Below rate card: {f.rate_status === 'Pending' ? 'awaiting Finance' : f.rate_status.toLowerCase()}</span>}</td>
                     <td>{f.team}</td><td className="n">{fmt.num(f.bill_rate_day, 0)}</td><td className="n">{fmt.num(f.cost_rate_day, 0)}</td>
                     {months.map((m) => <td key={m} className="n">{locked ? (f.mandays?.[m] ?? '') :
                       <input className="inline-input" value={val(f, m)} onChange={(e) => setDraft((d) => ({ ...d, [f.id]: { ...(d[f.id] || {}), [m]: e.target.value } }))}

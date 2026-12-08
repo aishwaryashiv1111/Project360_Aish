@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, auth } from '../api'
 import { useApp } from '../components/ui'
 
@@ -10,6 +10,19 @@ export default function Login() {
   const [email, setEmail] = useState('cfo@sandhata.com')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sso, setSso] = useState(null)
+  useEffect(() => {
+    fetch('/api/auth/sso/config').then((r) => r.json()).then(setSso).catch(() => {})
+    const h = new URLSearchParams(window.location.hash.slice(1))
+    if (h.get('sso_token')) {
+      auth.set(h.get('sso_token'))
+      window.history.replaceState(null, '', '/login')
+      api.get('/auth/me').then(setUser).catch((e) => toast(e.message, true))
+    } else if (h.get('sso_error')) {
+      toast({ no_project360_account: 'Your account is not set up in Project 360 yet. Ask an admin to add you.', domain_not_allowed: 'Use your Sandhata account.' }[h.get('sso_error')] || `Sign-in failed: ${h.get('sso_error')}`, true)
+      window.history.replaceState(null, '', '/login')
+    }
+  }, [])
   const submit = async (e) => {
     e.preventDefault(); setBusy(true)
     try {
@@ -37,6 +50,8 @@ export default function Login() {
       <div className="panel">
         <form onSubmit={submit}>
           <h2>Sign in</h2>
+          {sso?.enabled && <><a href="/api/auth/sso/login" className="btn primary" style={{ textAlign: 'center', display: 'block' }}>Sign in with {sso.label}</a>
+            <div className="muted small" style={{ textAlign: 'center' }}>{sso.sso_only ? 'Password sign-in is for administrators only' : 'or use your password'}</div></>}
           <label className="f">Email<input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required /></label>
           <label className="f">Password<input value={password} onChange={(e) => setPassword(e.target.value)} type="password" required /></label>
           <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>

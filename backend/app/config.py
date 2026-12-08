@@ -40,6 +40,42 @@ class Settings:
         self.whatsapp_app_secret = os.getenv("WHATSAPP_APP_SECRET", "")
         self.whatsapp_verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
         self.whatsapp_graph_version = os.getenv("WHATSAPP_GRAPH_VERSION", "v23.0")
+        # Runtime
+        self.environment = os.getenv("ENVIRONMENT", "development")  # development | production
+        self.scheduler = os.getenv("SCHEDULER", "on").lower() == "on"
+        self.admin_email = os.getenv("ADMIN_EMAIL", "")
+        self.admin_password = os.getenv("ADMIN_PASSWORD", "")
+        # CRM source of truth: project360 (built-in CRM) or zoho_crm (deals synced in from Zoho CRM)
+        self.crm_source = os.getenv("CRM_SOURCE", "project360")
+        self.zoho_crm_mode = os.getenv("ZOHO_CRM_MODE", "mock")  # mock | live
+        self.zoho_crm_url = os.getenv("ZOHO_CRM_URL", "https://www.zohoapis.in").rstrip("/")
+        self.zoho_crm_webhook_token = os.getenv("ZOHO_CRM_WEBHOOK_TOKEN", "")
+        self.crm_sync_minutes = int(os.getenv("CRM_SYNC_MINUTES", "15"))
+        # Accounting: invoices are issued in Zoho Books (India) / Xero (UK)
+        self.accounting_mode = os.getenv("ACCOUNTING_MODE", "mock")  # mock | live
+        self.zoho_books_url = os.getenv("ZOHO_BOOKS_URL", "https://www.zohoapis.in/books/v3").rstrip("/")
+        self.zoho_books_org_id = os.getenv("ZOHO_BOOKS_ORG_ID", "")
+        self.xero_auth = os.getenv("XERO_AUTH", "custom_connection")  # custom_connection | oauth
+        self.xero_client_id = os.getenv("XERO_CLIENT_ID", "")
+        self.xero_client_secret = os.getenv("XERO_CLIENT_SECRET", "")
+        self.xero_refresh_token = os.getenv("XERO_REFRESH_TOKEN", "")  # first refresh token only (oauth mode); rotated copies live in the DB
+        self.xero_tenant_id = os.getenv("XERO_TENANT_ID", "")
+        self.payment_sync_minutes = int(os.getenv("PAYMENT_SYNC_MINUTES", "60"))
+        # Exceptions digest (daily) and email
+        self.digest_hour = int(os.getenv("DIGEST_HOUR", "8"))  # local server hour
+        self.smtp_host = os.getenv("SMTP_HOST", "")
+        self.smtp_port = int(os.getenv("SMTP_PORT", "587"))
+        self.smtp_user = os.getenv("SMTP_USER", "")
+        self.smtp_password = os.getenv("SMTP_PASSWORD", "")
+        self.smtp_from = os.getenv("SMTP_FROM", "project360@sandhata.com")
+        self.app_url = os.getenv("APP_URL", "").rstrip("/")  # used for links in emails
+        # Single sign-on (OpenID Connect: Microsoft Entra ID, Google Workspace, ...)
+        self.oidc_discovery_url = os.getenv("OIDC_DISCOVERY_URL", "")
+        self.oidc_client_id = os.getenv("OIDC_CLIENT_ID", "")
+        self.oidc_client_secret = os.getenv("OIDC_CLIENT_SECRET", "")
+        self.sso_label = os.getenv("SSO_LABEL", "Microsoft")
+        self.sso_allowed_domains = [d.strip().lower() for d in os.getenv("SSO_ALLOWED_DOMAINS", "").split(",") if d.strip()]
+        self.sso_only = os.getenv("SSO_ONLY", "false").lower() == "true"  # passwords only for admin break-glass
 
 
 settings = Settings()

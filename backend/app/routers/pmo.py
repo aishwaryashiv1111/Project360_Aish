@@ -7,7 +7,7 @@ from ..db import get_db
 from ..models import (Account, Deal, ForecastLine, Invoice, Milestone, PmoIntake, PoChase, Project, PurchaseOrder, Sow,
                       SowTemplate, User)
 from ..security import audit, current_user, require
-from ..services import events, sow_service
+from ..services import controls, events, sow_service
 from ..services.common import get_or_404, r2
 from ..services.invoice_service import po_consumed
 from .crud import apply, coerce
@@ -31,6 +31,7 @@ def intakes(db: Session = Depends(get_db), user=Depends(current_user)):
         acc = db.get(Account, d.account_id)
         proj = db.get(Project, i.project_id) if i.project_id else None
         out.append({**i.to_dict(), "deal_name": d.name, "account": acc.name, "amount": d.amount, "currency": d.currency,
+                    "service_line": d.service_line, "crm_source": d.crm_source or "project360",
                     "account_head": names.get(d.account_head_id), "client_requester": d.client_requester,
                     "deal_type": d.deal_type, "pm": names.get(i.pm_id), "project_code": proj.code if proj else None})
     return out
@@ -63,7 +64,7 @@ def reject_intake(intake_id: int, data: dict = Body(default={}), db: Session = D
 
 
 # ================================================================ projects
-PROJECT_FIELDS = ["name", "pm_id", "status", "currency", "entity_code", "start_date", "end_date"]
+PROJECT_FIELDS = ["name", "pm_id", "status", "currency", "entity_code", "start_date", "end_date", "service_line"]
 
 
 @router.get("/projects")
@@ -317,6 +318,8 @@ def add_forecast_line(sow_id: int, data: dict = Body(...), db: Session = Depends
         raise HTTPException(422, "role is required")
     f = ForecastLine(sow_id=sow_id, **coerce(ForecastLine, data, FL_FIELDS))
     db.add(f)
+    db.flush()
+    controls.check_rate(db, f, user)  # below the rate card -> Finance approval
     db.commit()
     return f.to_dict()
 
@@ -327,6 +330,8 @@ def update_forecast_line(fid: int, data: dict = Body(...), db: Session = Depends
     s = db.get(Sow, f.sow_id)
     allowed = FL_FIELDS if s.status != "Signed" else ["employee_id", "team"]
     apply(f, data, allowed)
+    if {"bill_rate_day", "role", "location"} & set(data) and s.status != "Signed":
+        controls.check_rate(db, f, user)
     db.commit()
     return f.to_dict()
 
@@ -389,7 +394,17 @@ def create_po(data: dict = Body(...), db: Session = Depends(get_db), user=Depend
 
 @router.put("/purchase-orders/{po_id}")
 def update_po(po_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO_FIN))):
-    p = apply(get_or_404(db, PurchaseOrder, po_id), data, [f for f in PO_FIELDS if f != "status"])
+    p = get_or_404(db, PurchaseOrder, po_id)
+    if p.status == "Received":  # value and validity of a received PO change only through an approval
+        change = {k: data[k] for k in ("amount", "valid_to") if k in data and str(data[k] or "") != str(getattr(p, k) or "")}
+        if change:
+            a = controls.request(db, "po_change", "PurchaseOrder", p.id,
+                                 f"Change PO {p.po_number}: " + ", ".join(f"{k} {getattr(p, k)} → {v}" for k, v in change.items()),
+                                 user, reason=data.get("reason"), payload=change)
+            apply(p, {k: v for k, v in data.items() if k not in change}, [f for f in PO_FIELDS if f != "status"])
+            db.commit()
+            return {**po_dict(db, p), "approval_id": a.id, "message": "PO value/validity change sent for Finance approval"}
+    p = apply(p, data, [f for f in PO_FIELDS if f != "status"])
     db.commit()
     return po_dict(db, p)
 

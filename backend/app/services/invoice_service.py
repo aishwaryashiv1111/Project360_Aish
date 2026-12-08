@@ -12,7 +12,7 @@ TRANSITIONS = {
     "Draft": ["Milestone Submitted", "Submitted", "Cancelled"],
     "Milestone Submitted": ["GRN Approved", "Draft", "Cancelled"],
     "GRN Approved": ["Submitted", "Cancelled"],
-    "Submitted": ["Paid", "Cancelled"],
+    "Submitted": ["Paid"],  # cancelling a submitted invoice = write-off approval
     "Paid": [],
     "Cancelled": [],
 }
@@ -93,15 +93,63 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
     return _new_invoice(db, sow, "Monthly", lines, month, po, override_reason, reconciliation_id=rec.id)
 
 
+def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
+    """Send the validated invoice to Zoho Books / Xero; the accounting system issues the legal invoice number."""
+    from ..integrations import accounting
+    if inv.accounting_id:
+        raise HTTPException(400, f"Already posted to {accounting.SYSTEMS.get(inv.accounting_system, inv.accounting_system)} as {inv.accounting_number}")
+    if inv.status not in ("Draft", "GRN Approved", "Milestone Submitted"):
+        raise HTTPException(400, f"Invoice is {inv.status}; it can be posted while Draft or awaiting GRN")
+    try:
+        res = accounting.post_invoice(db, inv)
+    except accounting.AccountingError as e:
+        raise HTTPException(502, str(e))
+    if not inv.number:
+        inv.number = inv.accounting_number
+    events.emit(db, "invoice.posted", {"invoice_id": inv.id, "system": inv.accounting_system, "number": inv.accounting_number})
+    return res
+
+
+def sync_payments(db: Session) -> dict:
+    """Read payment status from Zoho Books / Xero for every posted, unpaid invoice."""
+    from ..integrations import accounting
+    checked = paid = errors = 0
+    for inv in db.query(Invoice).filter(Invoice.accounting_id.isnot(None), Invoice.status.notin_(["Paid", "Cancelled"])):
+        try:
+            st = accounting.invoice_status(db, inv)
+        except accounting.AccountingError as e:
+            errors += 1
+            inv.accounting_status = f"sync error: {str(e)[:40]}"
+            continue
+        checked += 1
+        inv.accounting_status, inv.balance_due, inv.last_synced_at = st["status"], st.get("balance"), datetime.utcnow()
+        inv.amount_paid = r2((st.get("total") or inv.total) - (st.get("balance") or 0)) if st.get("balance") is not None else inv.amount_paid
+        if st["paid"] and inv.status == "Submitted":
+            inv.status, inv.paid_date = "Paid", (date.fromisoformat(st["paid_date"][:10]) if st.get("paid_date") else date.today())
+            paid += 1
+            events.emit(db, "invoice.status_changed", {"invoice_id": inv.id, "from": "Submitted", "to": "Paid", "by": "accounting sync"})
+    return {"checked": checked, "marked_paid": paid, "errors": errors, "at": datetime.utcnow().isoformat()}
+
+
 def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=None, ariba_ref=None, paid_date=None) -> Invoice:
     if to not in TRANSITIONS.get(inv.status, []):
         raise HTTPException(400, f"Cannot move invoice from {inv.status} to {to}")
+    if to == "Cancelled" and inv.status == "Submitted":
+        raise HTTPException(400, "This invoice is with the client. Request a write-off instead; Finance must approve it.")
     if to == "Milestone Submitted":
         if not (fieldglass_ref or inv.fieldglass_ref):
             raise HTTPException(400, "Fieldglass milestone reference required")
         inv.fieldglass_ref = fieldglass_ref or inv.fieldglass_ref
     if to == "Submitted":
         inv.ariba_ref = ariba_ref or inv.ariba_ref
+        from ..integrations import accounting
+        if accounting.system_for(db, inv) and not inv.accounting_id:
+            post_to_accounting(db, inv, user)  # the legal invoice comes from Zoho Books / Xero
+        if inv.accounting_id:
+            inv.number = inv.number or inv.accounting_number
+            entity = db.query(Entity).filter(Entity.code == inv.entity_code).first()
+            inv.issue_date = inv.issue_date or date.today()
+            inv.due_date = inv.due_date or date.today() + timedelta(days=entity.payment_terms_days if entity else 30)
         if not inv.number:
             entity = db.query(Entity).filter(Entity.code == inv.entity_code).first()
             inv.number = f"{entity.invoice_prefix}-{datetime.utcnow():%Y}-{entity.next_invoice_no:04d}"

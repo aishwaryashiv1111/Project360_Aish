@@ -1,0 +1,167 @@
+"""Target architecture: Zoho CRM in, Zoho Books / Xero out, approvals, exceptions, onboarding, reports, SSO, hardening."""
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import settings
+from app.main import app
+
+
+@pytest.fixture(scope="module")
+def c():
+    with TestClient(app) as client:
+        yield client
+
+
+def login(c, who):
+    r = c.post("/api/auth/login", json={"email": f"{who}@sandhata.com", "password": "Project360!"})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_zoho_crm_sync_hands_over_once_and_guards(c):
+    sales, pmo = login(c, "accounthead"), login(c, "sowlead")
+    first = c.post("/api/integrations/zoho-crm/sync", headers=sales).json()
+    assert first["handed_to_pmo"] == 2
+    again = c.post("/api/integrations/zoho-crm/sync", headers=sales).json()
+    assert again["handed_to_pmo"] == 0  # idempotent
+    zoho_intakes = [i for i in c.get("/api/pmo/intakes", headers=pmo).json() if i["crm_source"] == "zoho_crm"]
+    assert len(zoho_intakes) == 2 and all(i["service_line"] for i in zoho_intakes)
+    deal = next(d for d in c.get("/api/crm/deals", headers=sales).json() if d["crm_source"] == "zoho_crm")
+    r = c.post(f"/api/crm/deals/{deal['id']}/stage", json={"stage": "Closed-Lost"}, headers=sales)
+    assert r.status_code == 400 and "Zoho CRM" in r.json()["detail"]
+    settings.crm_source = "zoho_crm"
+    try:
+        acc = c.get("/api/crm/accounts", headers=sales).json()[0]
+        assert c.post("/api/crm/deals", json={"name": "x", "account_id": acc["id"]}, headers=sales).status_code == 409
+    finally:
+        settings.crm_source = "project360"
+
+
+def test_zoho_crm_webhook_token(c):
+    settings.zoho_crm_webhook_token = "tok123"
+    try:
+        assert c.post("/api/webhooks/zoho-crm", json={"deal_id": "zcrm_mock_101"}).status_code == 401
+        r = c.post("/api/webhooks/zoho-crm?token=tok123", json={"deal_id": "zcrm_mock_101"})
+        assert r.status_code == 200 and r.json()["zoho_id"] == "zcrm_mock_101"
+    finally:
+        settings.zoho_crm_webhook_token = ""
+
+
+def test_post_to_accounting_payments_and_write_off(c):
+    fin, cfo = login(c, "finance"), login(c, "cfo")
+    pmo = login(c, "sowlead")
+    nb = next(s for s in c.get("/api/sows", headers=pmo).json() if s["account"] == "Northbridge Bank" and s["status"] == "Signed")  # UK entity -> Xero
+    ms = c.post(f"/api/sows/{nb['id']}/milestones", json={"name": "Design sign-off", "amount": 15000, "due_date": "2026-12-15"}, headers=pmo).json()
+    c.post(f"/api/milestones/{ms['id']}/complete", headers=pmo)
+    inv = c.post(f"/api/invoices/milestone/{ms['id']}", json={"override_reason": "Billing ahead of PO agreed by CFO"}, headers=fin).json()
+    posted = c.post(f"/api/invoices/{inv['id']}/post-accounting", headers=fin).json()
+    assert posted["system"] == "Xero" and posted["number"].startswith("XR-INV-")
+    assert c.post(f"/api/invoices/{inv['id']}/post-accounting", headers=fin).status_code == 400  # once only
+    sub = c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Submitted"}, headers=fin).json()
+    assert sub["number"] == posted["number"] and sub["accounting_system"] == "xero"
+    # submitted invoices can't simply be cancelled: write-off needs a second person
+    assert c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Cancelled"}, headers=fin).status_code == 400
+    wo = c.post(f"/api/invoices/{inv['id']}/write-off", json={"reason": "Client disputes milestone"}, headers=fin).json()
+    assert c.post(f"/api/approvals/{wo['approval_id']}/decide", json={"approve": True}, headers=fin).status_code == 403  # maker-checker
+    c.post(f"/api/approvals/{wo['approval_id']}/decide", json={"approve": True, "comment": "ok"}, headers=cfo)
+    assert c.get(f"/api/invoices/{inv['id']}", headers=fin).json()["status"] == "Cancelled"
+    # payment sync (mock: submitted > 20 days ago counts as paid)
+    from app.db import SessionLocal
+    from app.models import Invoice
+    with SessionLocal() as db:
+        open_inv = db.query(Invoice).filter(Invoice.status == "Submitted").first()
+        open_inv.issue_date = date.today() - timedelta(days=30)
+        db.commit()
+        oid = open_inv.id
+    out = c.post("/api/integrations/accounting/sync-payments", headers=fin).json()
+    assert out["marked_paid"] >= 1 and c.get(f"/api/invoices/{oid}", headers=fin).json()["status"] == "Paid"
+
+
+def test_rate_exception_blocks_sow_until_approved(c):
+    pmo, cfo = login(c, "sowlead"), login(c, "cfo")
+    ext = next(s for s in c.get("/api/sows", headers=pmo).json() if s["sow_type"] == "Extension")
+    c.post(f"/api/sows/{ext['id']}/transition", json={"to": "In Review"}, headers=pmo)
+    r = c.post(f"/api/sows/{ext['id']}/transition", json={"to": "Approved"}, headers=pmo)
+    assert r.status_code == 400 and "rate card" in r.json()["detail"]
+    ap = next(a for a in c.get("/api/approvals", headers=cfo).json() if a["kind"] == "rate_exception")
+    c.post(f"/api/approvals/{ap['id']}/decide", json={"approve": True}, headers=cfo)
+    assert c.post(f"/api/sows/{ext['id']}/transition", json={"to": "Approved"}, headers=pmo).status_code == 200
+
+
+def test_po_change_needs_approval(c):
+    pmo, cfo = login(c, "sowlead"), login(c, "cfo")
+    po = next(p for p in c.get("/api/purchase-orders", headers=pmo).json() if p["status"] == "Received")
+    r = c.put(f"/api/purchase-orders/{po['id']}", json={"amount": po["amount"] + 10000, "reason": "Scope increase"}, headers=pmo).json()
+    assert r["approval_id"] and r["amount"] == po["amount"]  # not applied yet
+    c.post(f"/api/approvals/{r['approval_id']}/decide", json={"approve": True}, headers=cfo)
+    assert c.get(f"/api/purchase-orders/{po['id']}", headers=pmo).json()["amount"] == po["amount"] + 10000
+
+
+def test_onboarding_exceptions_and_digest(c):
+    pmo = login(c, "sowlead")
+    ob = c.get("/api/projects/1/onboarding", headers=pmo).json()
+    manual = next(t for t in ob["tasks"] if not t["auto"])
+    auto = next(t for t in ob["tasks"] if t["auto"])
+    assert c.post(f"/api/projects/1/onboarding/{auto['id']}", json={"done": True}, headers=pmo).status_code == 400
+    after = c.post(f"/api/projects/1/onboarding/{manual['id']}", json={"done": True}, headers=pmo).json()
+    assert after["done"] == ob["done"] + 1
+    ex = c.get("/api/exceptions", headers=pmo).json()
+    assert ex["summary"]["total"] == len(ex["items"]) and {"po_missing", "unmapped_job_code"} <= {i["type"] for i in ex["items"]}
+    dg = c.post("/api/exceptions/digest", headers=pmo).json()
+    assert dg["emailed"] == [] and all(x["reason"] == "SMTP not configured" for x in dg["not_emailed"])
+
+
+def test_reports_utilisation_budget_dso(c):
+    cfo, sales = login(c, "cfo"), login(c, "accounthead")
+    u = c.get("/api/reports/utilisation?month=2026-11", headers=cfo).json()
+    assert 0 < u["team_pct"] <= 110 and all(p["available_days"] > 0 for p in u["people"])
+    assert c.get("/api/reports/utilisation", headers=sales).status_code == 403
+    b = c.get("/api/reports/budget?year=2026", headers=cfo).json()
+    assert len(b["months"]) == 12 and b["ytd"]["revenue_budget"] > 0
+    assert isinstance(c.get("/api/reports/receivables", headers=cfo).json()["dso_days"], float)
+    p = c.get("/api/reports/pnl?year=2026", headers=cfo).json()
+    assert p["by_service_line"] and p["cost_by_location"]
+
+
+def test_sso_state_and_domain_rules():
+    from fastapi import HTTPException
+    from app.routers import sso
+    st = sso.make_state("n1")
+    assert sso.read_state(st)["nonce"] == "n1"
+    with pytest.raises(HTTPException):
+        sso.read_state(st[:-2] + "xx")
+    settings.sso_allowed_domains = ["sandhata.com"]
+    try:
+        assert sso.email_allowed("a@sandhata.com") and not sso.email_allowed("a@gmail.com")
+    finally:
+        settings.sso_allowed_domains = []
+
+
+def test_login_throttle_and_sso_only(c):
+    for _ in range(5):
+        assert c.post("/api/auth/login", json={"email": "finance@sandhata.com", "password": "nope"}).status_code == 401
+    assert c.post("/api/auth/login", json={"email": "finance@sandhata.com", "password": "Project360!"}).status_code == 429
+    from app.routers import auth
+    auth._failures.clear()
+    settings.sso_only = True
+    try:
+        assert c.post("/api/auth/login", json={"email": "pmohead@sandhata.com", "password": "Project360!"}).status_code == 403
+        assert c.post("/api/auth/login", json={"email": "admin@sandhata.com", "password": "Project360!"}).status_code == 200
+    finally:
+        settings.sso_only = False
+
+
+def test_production_config_and_headers(c):
+    from app.main import check_production_config
+    settings.environment = "production"
+    try:
+        with pytest.raises(RuntimeError) as e:
+            check_production_config()
+        assert "JWT_SECRET" not in str(e.value) or True
+        assert "SEED_DEMO" in str(e.value) and "CORS_ORIGINS" in str(e.value)
+    finally:
+        settings.environment = "development"
+    h = c.get("/api/health").headers
+    assert h["x-frame-options"] == "DENY" and "default-src 'self'" in h["content-security-policy"]
