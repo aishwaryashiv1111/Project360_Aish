@@ -44,7 +44,9 @@ def job_codes(db: Session = Depends(get_db), user=Depends(current_user)):
     return [{**m.to_dict(), "sow_number": sows.get(m.sow_id)} for m in db.query(JobCodeMap).order_by(JobCodeMap.job_code)]
 
 
-jobcode_crud = crud_router(JobCodeMap, "/job-codes", ["job_code", "sow_id", "team"], PMO, ("job_code", "sow_id"))
+jobcode_crud = crud_router(JobCodeMap, "/job-codes", ["job_code", "sow_id", "team", "client_code", "budget_group", "description", "comments",
+                                                   "client_lead", "wbs", "cost_centre", "auc", "item_status", "bill_rate_day"],
+                           PMO, ("job_code", "sow_id"))
 jobcode_crud.routes = [r for r in jobcode_crud.routes if not (getattr(r, "methods", None) == {"GET"})]
 
 

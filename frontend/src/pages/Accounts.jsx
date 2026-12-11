@@ -3,6 +3,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fmt } from '../api'
 import { Badge, ENTITIES, FormModal, Modal, Table, opts, useAction, useApp, useLoad } from '../components/ui'
 import { CallButton, WhatsAppButton } from '../components/Comms'
+import { BillToCompanies } from '../components/ClientOutputs'
+
+const FINANCE_FIELDS = [
+  { k: 'bu_id', label: 'Finance BU ID', placeholder: 'e.g. BU022' }, { k: 'short_code', label: 'Short code', placeholder: 'e.g. VF' },
+  { k: 'invoice_prefix', label: 'Invoice prefix', placeholder: 'e.g. VF' },
+  { k: 'invoice_number_format', label: 'Invoice number format', placeholder: '{prefix}{yyyy}{mm}{dd}{seq:2}',
+    help: 'Tokens: {prefix} {yyyy} {yy} {mm} {dd} (service period end) {seq:2} {run:5}. Empty = Books / Xero numbering' },
+]
 
 const CONTACT_FIELDS = [{ k: 'name', label: 'Name', required: true }, { k: 'title', label: 'Title' }, { k: 'email', label: 'Email', type: 'email' },
   { k: 'phone', label: 'Phone (with country code)', placeholder: '+44 7700 900123' },
@@ -83,7 +91,7 @@ export function AccountDetail() {
   const [users] = useLoad('/users')
   const [show, setShow] = useState(null)
   const act = useAction()
-  const { cfg } = useApp()
+  const { cfg, user } = useApp()
   const zoho = cfg.crm_source === 'zoho_crm'
   const convOn = !!cfg.features?.conversations
   const contactFields = convOn ? CONTACT_FIELDS : CONTACT_FIELDS.filter((f) => !['whatsapp_opt_in', 'do_not_record'].includes(f.k))
@@ -110,10 +118,13 @@ export function AccountDetail() {
               {!zoho && <button className="sm danger" onClick={async () => { await act(() => api.del(`/crm/contacts/${c.id}`), 'Removed'); reload() }}>Remove</button>}</div> }]} /></div>
         <div className="card"><h2>Commercial setup</h2>
           <div className="meta"><div><span>Procurement</span><b>{a.procurement_system || '—'}</b></div><div><span>Website</span><b>{a.website || '—'}</b></div>
-            <div><span>Zoho CRM id</span><b>{a.zoho_id || '—'}</b></div></div></div>
+            <div><span>Zoho CRM id</span><b>{a.zoho_id || '—'}</b></div>
+            <div><span>BU ID</span><b>{a.bu_id || '—'}</b></div><div><span>Short code</span><b>{a.short_code || '—'}</b></div>
+            <div><span>Invoice numbering</span><b className="mono">{a.invoice_prefix ? `${a.invoice_prefix} · ${a.invoice_number_format || ''}` : 'Books / Xero numbering'}</b></div></div></div>
       </div>
+      <BillToCompanies accountId={a.id} canEdit={['finance', 'pmo', 'admin'].includes(user.role)} />
       {show === 'edit' && <FormModal title={zoho ? 'Billing settings (Project 360 only)' : 'Edit account'} initial={a} onClose={() => setShow(null)}
-        fields={zoho ? accountFields(users).filter((f) => ['entity_code', 'procurement_system'].includes(f.k)) : accountFields(users)}
+        fields={[...(zoho ? accountFields(users).filter((f) => ['entity_code', 'procurement_system'].includes(f.k)) : accountFields(users)), ...FINANCE_FIELDS]}
         onSubmit={async (v) => { await act(() => api.put(`/crm/accounts/${id}`, v), 'Saved'); setShow(null); reload() }} />}
       {show === 'contact' && <FormModal title="Add contact" onClose={() => setShow(null)} fields={contactFields}
         onSubmit={async (v) => { await act(() => api.post('/crm/contacts', { ...v, account_id: a.id }), 'Contact added'); setShow(null); reload() }} />}

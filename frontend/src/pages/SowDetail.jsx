@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Bar, ComposedChart, CartesianGrid, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, fmt } from '../api'
 import { Badge, Flow, FormModal, Modal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
+import { SowTrackerCard } from '../components/ClientOutputs'
 
 const SOW_FLOW = ['Draft', 'In Review', 'Approved', 'Sent to Client', 'Signed']
 
@@ -51,6 +52,7 @@ export default function SowDetail() {
         {locked && s.status !== 'Signed' && <div className="alert info" style={{ margin: '12px 0 0' }}>Content is locked while the SOW is {s.status}. Send it back to Draft to edit (creates a new version).</div>}
         {s.status === 'Signed' && <div className="alert ok" style={{ margin: '12px 0 0' }}>Signed SOWs are locked. Create an extension SOW from the project for changes.</div>}
       </div>
+      <SowTrackerCard s={s} reload={reload} />
       <Tabs tabs={['Document', 'Resource forecast', 'Milestones', 'Purchase orders', 'Invoices', 'History']} on={tab} set={setTab} />
       {tab === 'Document' && <DocumentTab s={s} locked={locked} reload={reload} />}
       {tab === 'Resource forecast' && <ForecastTab s={s} reload={reload} />}

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Entity, Invoice, Milestone, Project, PurchaseOrder, Reconciliation, Sow, User
 from . import events
-from .common import r2
+from .common import month_bounds, r2
 
 # Draft -> (Milestone Submitted -> GRN Approved ->) Submitted -> Paid.  Clients without Fieldglass go Draft -> Submitted.
 TRANSITIONS = {
@@ -44,14 +44,20 @@ def _checks(db: Session, sow: Sow, amount: float, override_reason: str | None, u
 
 
 def _new_invoice(db: Session, sow: Sow, kind: str, lines: list, period: str | None, po, override_reason, **extra) -> Invoice:
+    from .client_outputs import bill_to_for, tax_for
     entity = db.query(Entity).filter(Entity.code == sow.entity_code).first()
+    bill_to = bill_to_for(db, sow)
+    acc_name = db.get(Project, sow.project_id).account.name
     subtotal = r2(sum(l["amount"] for l in lines))
-    tax_rate = entity.tax_rate if entity else 0
+    tax_name, tax_rate = tax_for(bill_to, entity)  # VAT follows the bill-to company (e.g. none for Vodafone Procurement Co.)
     tax = r2(subtotal * tax_rate / 100)
+    p_from, p_to = month_bounds(period) if period else (None, None)
     inv = Invoice(sow_id=sow.id, project_id=sow.project_id, po_id=po.id if po else None, kind=kind, period=period,
-                  currency=sow.currency, entity_code=sow.entity_code, subtotal=subtotal, tax_name=entity.tax_name if entity else None,
+                  currency=sow.currency, entity_code=sow.entity_code, subtotal=subtotal, tax_name=tax_name,
                   tax_rate=tax_rate, tax=tax, total=r2(subtotal + tax), status="Draft", lines=lines,
-                  override_reason=override_reason, **extra)
+                  override_reason=override_reason, period_from=p_from, period_to=p_to,
+                  bill_to_id=bill_to.id if bill_to else None, bill_to_name=bill_to.name if bill_to else acc_name,
+                  client_reference=(po.po_number if po and po.po_number else (sow.client_ref or sow.number).splitlines()[0]), **extra)
     db.add(inv)
     db.flush()
     events.emit(db, "invoice.created", {"invoice_id": inv.id, "sow_id": sow.id, "kind": kind, "total": inv.total, "currency": inv.currency})
@@ -80,17 +86,44 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
     if db.query(Invoice).filter(Invoice.sow_id == sow.id, Invoice.period == month, Invoice.kind == "Monthly",
                                 Invoice.status != "Cancelled").first():
         raise HTTPException(400, f"A {month} invoice already exists for {sow.number}")
-    lines = []
-    for ln in rec.snapshot.get("lines", []):
-        if ln["sow_id"] == sow.id and ln["actual_days"] > 0 and ln["bill_rate_day"]:
-            lines.append({"description": f"{ln['staff_name']} · {ln.get('role') or ''} · {ln.get('team') or ''}".strip(" ·"),
-                          "quantity": ln["actual_days"], "unit": "days", "rate": ln["bill_rate_day"],
-                          "amount": r2(ln["actual_days"] * ln["bill_rate_day"])})
+    from .client_outputs import timesheet_pack
+    from ..models import JobCodeMap
+    client_items = db.query(JobCodeMap).filter(JobCodeMap.sow_id == sow.id, (JobCodeMap.client_code.isnot(None)) |
+                                               (JobCodeMap.bill_rate_day.isnot(None))).count()
+    lines, pack = [], None
+    if client_items:  # the client prices by work item (e.g. Vodafone TRE): bill exactly what the timesheet pack shows
+        pack = timesheet_pack(db, sow, month)
+        for row in pack["summary"]:
+            if row["Effort in Days"] > 0 and row["Rate"]:
+                lines.append({"description": " · ".join(x for x in [row["Project Code"], row["Description"]] if x),
+                              "quantity": row["Effort in Days"], "unit": "days", "rate": row["Rate"],
+                              "amount": r2(row["Effort in Days"] * row["Rate"])})
+    else:
+        for ln in rec.snapshot.get("lines", []):
+            if ln["sow_id"] == sow.id and ln["actual_days"] > 0 and ln["bill_rate_day"]:
+                lines.append({"description": f"{ln['staff_name']} · {ln.get('role') or ''} · {ln.get('team') or ''}".strip(" ·"),
+                              "quantity": ln["actual_days"], "unit": "days", "rate": ln["bill_rate_day"],
+                              "amount": r2(ln["actual_days"] * ln["bill_rate_day"])})
     if not lines:
         raise HTTPException(400, f"No billable days for {sow.number} in {month}")
+    extra = {"reconciliation_id": rec.id}
+    if sow.cap_by_milestone:  # T&M capped at the month's milestone: invoice = MIN(timesheet value, milestone value)
+        from .client_outputs import milestone_for_month
+        ms = milestone_for_month(db, sow, month)
+        if not ms:
+            raise HTTPException(400, f"{sow.number} is capped by milestone, but no milestone is due in {month}. Add one on the SOW.")
+        if ms.status == "Invoiced":
+            raise HTTPException(400, f"The {month} milestone of {sow.number} is already invoiced")
+        tm = r2(sum(l["amount"] for l in lines))
+        if tm > ms.amount:
+            days = r2(sum(l["quantity"] for l in lines))
+            lines = [{"description": f"{sow.title} · {ms.name} · {days:g} days per timesheet (value {tm:,.2f}, capped at milestone)",
+                      "quantity": 1, "unit": "milestone", "rate": ms.amount, "amount": ms.amount, "breakdown": lines}]
+        ms.status = "Invoiced"
+        extra["milestone_id"] = ms.id
     amount = sum(l["amount"] for l in lines)
     po = _checks(db, sow, amount, override_reason, user)
-    return _new_invoice(db, sow, "Monthly", lines, month, po, override_reason, reconciliation_id=rec.id)
+    return _new_invoice(db, sow, "Monthly", lines, month, po, override_reason, **extra)
 
 
 def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
@@ -100,6 +133,9 @@ def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
         raise HTTPException(400, f"Already posted to {accounting.SYSTEMS.get(inv.accounting_system, inv.accounting_system)} as {inv.accounting_number}")
     if inv.status not in ("Draft", "GRN Approved", "Milestone Submitted"):
         raise HTTPException(400, f"Invoice is {inv.status}; it can be posted while Draft or awaiting GRN")
+    if not inv.number:
+        from .client_outputs import client_invoice_number
+        inv.number = client_invoice_number(db, inv)
     try:
         res = accounting.post_invoice(db, inv)
     except accounting.AccountingError as e:
@@ -142,6 +178,9 @@ def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=No
         inv.fieldglass_ref = fieldglass_ref or inv.fieldglass_ref
     if to == "Submitted":
         inv.ariba_ref = ariba_ref or inv.ariba_ref
+        if not inv.number:  # client-specific numbering (e.g. VF2026113001); Books / Xero then use this number
+            from .client_outputs import client_invoice_number
+            inv.number = client_invoice_number(db, inv)
         from ..integrations import accounting
         if accounting.system_for(db, inv) and not inv.accounting_id:
             post_to_accounting(db, inv, user)  # the legal invoice comes from Zoho Books / Xero

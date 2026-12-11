@@ -2,24 +2,27 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, fmt } from '../api'
 import { Badge, Modal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
+import { SowTrackerButton } from '../components/ClientOutputs'
 
 const MODELS = ['Time & Material', 'Fixed Price', 'Milestone', 'Retainer']
 
 export function Sows() {
   const [rows] = useLoad('/sows')
+  const [accounts] = useLoad('/crm/accounts')
   const [tab, setTab] = useState('All')
   const nav = useNavigate()
   const filt = { All: () => true, 'In progress': (s) => !['Signed'].includes(s.status), Signed: (s) => s.status === 'Signed' }[tab]
   return (
     <>
-      <div className="page-head"><div><h1>Statements of work</h1><p>New SOWs are created from a project (PMO inbox → project → New SOW).</p></div></div>
+      <div className="page-head"><div><h1>Statements of work</h1><p>New SOWs are created from a project (PMO inbox → project → New SOW).</p></div>
+        <SowTrackerButton accounts={accounts} /></div>
       <Tabs tabs={['All', 'In progress', 'Signed']} on={tab} set={setTab} />
       <div className="card flush">
         <Table rows={rows?.filter(filt)} onRow={(s) => nav(`/sows/${s.id}`)} cols={[
           { h: 'Number', r: (s) => <b>{s.number}</b> }, { h: 'Title', k: 'title' }, { h: 'Account', k: 'account' },
           { h: 'Type', k: 'sow_type' }, { h: 'Billing', k: 'billing_model' }, { h: 'Term', r: (s) => `${fmt.date(s.start_date)} – ${fmt.date(s.end_date)}` },
           { h: 'Value', n: 1, r: (s) => fmt.money(s.value, s.currency) }, { h: 'Status', r: (s) => <Badge s={s.status} /> },
-          { h: 'Fieldglass', k: 'fieldglass_sow_id' }, { h: 'PO', r: (s) => s.po_status ? <Badge s={s.po_status} /> : '—' },
+          { h: 'Division', k: 'client_division' }, { h: 'Client ref', r: (s) => (s.client_ref || s.fieldglass_sow_id || '—').split('\n')[0] }, { h: 'PO', r: (s) => s.po_status ? <Badge s={s.po_status} /> : '—' },
         ]} />
       </div>
     </>

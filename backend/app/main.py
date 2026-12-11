@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from . import models  # noqa: F401  (register tables)
 from .config import settings
 from .db import Base, SessionLocal, engine, ensure_columns
-from .routers import auth, billing, crm, finance, ops, platform, pmo, sales, sso, timesheets
+from .routers import auth, billing, crm, exports, finance, ops, platform, pmo, sales, sso, timesheets
 from .services import controls, crm_service, sales_service, sow_service  # noqa: F401  (register event handlers)
 
 logging.basicConfig(level=logging.INFO)
@@ -17,7 +17,7 @@ app = FastAPI(title="Project 360 API", version="1.0.0", docs_url="/api/docs", op
               description="Sandhata Lead-to-Cash platform: CRM, PMO, SOW, PO, forecast, timesheet reconciliation, invoicing and reporting.")
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
-for r in [auth.router, auth.users, crm.router, pmo.router, timesheets.router, timesheets.employees_router, timesheets.holidays_router,
+for r in [exports.router, exports.bill_to_router, auth.router, auth.users, crm.router, pmo.router, timesheets.router, timesheets.employees_router, timesheets.holidays_router,
           timesheets.leaves_router, timesheets.roster_crud, timesheets.jobcode_crud, billing.router, platform.reports,
           platform.integrations, platform.admin, platform.entities_router, platform.fx_router, platform.ratecard_router,
           sales.router, sales.hooks,

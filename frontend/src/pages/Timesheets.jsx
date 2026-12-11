@@ -221,12 +221,19 @@ function JobCodes() {
       </div>
       <div className="card flush">
         <Table rows={rows} cols={[{ h: 'Job code', r: (j) => <span className="mono">{j.job_code}</span> }, { h: 'SOW', k: 'sow_number' }, { h: 'Team', k: 'team' },
+          { h: 'Client work item', r: (j) => j.client_code ? <><span className="mono">{j.client_code}</span><div className="small muted">{j.budget_group}</div></> : '—' },
+          { h: 'Rate', n: 1, r: (j) => (j.bill_rate_day ? fmt.num(j.bill_rate_day, 2) : '—') },
           { h: '', r: (j) => <div className="row"><button className="sm" onClick={() => setShow(j)}>Edit</button>
             <button className="sm danger" onClick={async () => { await act(() => api.del(`/job-codes/${j.id}`), 'Removed'); reload() }}>Remove</button></div> }]} />
       </div>
-      {show && <FormModal title="Job code mapping" initial={show === 'new' ? {} : show} onClose={() => setShow(null)}
+      {show && <FormModal title="Job code mapping" wide initial={show === 'new' ? {} : show} onClose={() => setShow(null)}
         fields={[{ k: 'job_code', label: 'Job code (exactly as in Zoho People)', required: true },
-          { k: 'sow_id', label: 'SOW', type: 'select', num: true, required: true, options: opts(sows, (s) => `${s.number} · ${s.title}`) }, { k: 'team', label: 'Team' }]}
+          { k: 'sow_id', label: 'SOW', type: 'select', num: true, required: true, options: opts(sows, (s) => `${s.number} · ${s.title}`) }, { k: 'team', label: 'Team' },
+          { k: 'client_code', label: 'Client project code / defect / PBI', placeholder: 'e.g. STLVF-2003', help: 'Shown in the client timesheet pack' },
+          { k: 'budget_group', label: 'Budget group', placeholder: 'e.g. Test Management' }, { k: 'description', label: 'Description' },
+          { k: 'comments', label: 'Additional comments' }, { k: 'client_lead', label: 'Client PM / lead' },
+          { k: 'bill_rate_day', label: 'Day rate for this work item', type: 'number', help: 'Empty = the person’s forecast rate' },
+          { k: 'wbs', label: 'WBS' }, { k: 'cost_centre', label: 'Cost centre (CC)' }, { k: 'auc', label: 'AUC' }, { k: 'item_status', label: 'Status' }]}
         onSubmit={async (v) => { await act(() => (show === 'new' ? api.post('/job-codes', v) : api.put(`/job-codes/${show.id}`, v)), 'Saved'); setShow(null); reload() }} />}
     </>
   )

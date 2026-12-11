@@ -174,6 +174,12 @@ def sow_dict(db: Session, s: Sow, brief: bool = False) -> dict:
     pos = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s.id).all()
     d["po_status"] = pos[-1].status if pos else None
     d["po_number"] = next((x.po_number for x in pos if x.po_number), None)
+    from ..services.client_outputs import fy_label
+    from ..models import BillToCompany
+    d["fy"] = fy_label(s)
+    d["spoc_name"] = (db.get(User, s.spoc_id).name if s.spoc_id and db.get(User, s.spoc_id) else None)
+    bt = db.get(BillToCompany, s.bill_to_id) if s.bill_to_id else None
+    d["bill_to_name"] = bt.name if bt else None
     if brief:
         d.pop("sections", None)
         d.pop("history", None)
@@ -352,7 +358,7 @@ def forecast(sow_id: int, db: Session = Depends(get_db), user=Depends(current_us
 
 
 # ================================================================ purchase orders
-PO_FIELDS = ["po_number", "amount", "currency", "client_contact", "valid_to", "next_follow_up", "notes", "status"]
+PO_FIELDS = ["po_number", "amount", "currency", "client_contact", "valid_to", "next_follow_up", "notes", "status", "issued_by"]
 
 
 def po_dict(db: Session, po: PurchaseOrder) -> dict:
@@ -428,7 +434,7 @@ def receive_po(po_id: int, data: dict = Body(...), db: Session = Depends(get_db)
     p = get_or_404(db, PurchaseOrder, po_id)
     if not data.get("po_number"):
         raise HTTPException(422, "Client PO number (e.g. SAP Ariba PO) is required")
-    apply(p, data, ["po_number", "amount", "valid_to", "received_on"])
+    apply(p, data, ["po_number", "amount", "valid_to", "received_on", "issued_by"])
     p.status = "Received"
     p.received_on = p.received_on or date.today()
     p.next_follow_up = None

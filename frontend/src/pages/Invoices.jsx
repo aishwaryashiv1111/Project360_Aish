@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, fmt, lastMonth } from '../api'
 import { Badge, Flow, FormModal, Kpi, Modal, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
+import { InvoiceRegisterButton } from '../components/ClientOutputs'
 
 const INV_FLOW = ['Draft', 'Milestone Submitted', 'GRN Approved', 'Submitted', 'Paid']
 const ACC = { zoho_books: 'Zoho Books', xero: 'Xero' }
@@ -26,7 +27,8 @@ export default function Invoices() {
     <>
       <div className="page-head"><div><h1>Invoicing</h1>
         <p>Milestone invoices when a milestone is completed; month-end T&amp;M invoices from the approved reconciliation. Each is checked against the PO, then posted to Zoho Books (India) or Xero (UK), which issue the legal invoice.</p></div>
-        {['finance', 'admin'].includes(user.role) && <button onClick={async () => { const r = await act(() => api.post('/integrations/accounting/sync-payments')); toast(`Payments (${r.mode}): ${r.checked} checked, ${r.marked_paid} marked paid${r.errors ? `, ${r.errors} errors` : ''}`); refresh() }}>Sync payments from Books / Xero</button>}
+        <div className="row">{['finance', 'management', 'admin'].includes(user.role) && <InvoiceRegisterButton />}
+        {['finance', 'admin'].includes(user.role) && <button onClick={async () => { const r = await act(() => api.post('/integrations/accounting/sync-payments')); toast(`Payments (${r.mode}): ${r.checked} checked, ${r.marked_paid} marked paid${r.errors ? `, ${r.errors} errors` : ''}`); refresh() }}>Sync payments from Books / Xero</button>}</div>
       </div>
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <Kpi label="Drafts" value={(rows || []).filter((i) => i.status === 'Draft').length} />
@@ -84,7 +86,11 @@ function InvoiceModal({ id, onClose }) {
         <div><span>Kind / period</span><b>{i.kind} · {fmt.month(i.period)}</b></div><div><span>Entity</span><b>{i.entity_code}</b></div>
         <div><span>Fieldglass ref</span><b>{i.fieldglass_ref || '—'}</b></div><div><span>Ariba ref</span><b>{i.ariba_ref || '—'}</b></div>
         <div><span>Issued</span><b>{fmt.date(i.issue_date)}</b></div><div><span>Due</span><b>{fmt.date(i.due_date)}</b></div>
+        <div><span>Bill to</span><b>{i.bill_to_name || i.account}</b></div><div><span>Service period</span><b>{fmt.date(i.period_from)} – {fmt.date(i.period_to)}</b></div>
+        <div><span>Register comment</span><b>{i.client_reference || '—'}</b></div><div><span>VAT</span><b>{i.tax_name || '—'} {i.tax_rate ? `${i.tax_rate}%` : ''}</b></div>
       </div>
+      {['Draft', 'Milestone Submitted', 'GRN Approved'].includes(i.status) && !i.accounting_id && <div className="row" style={{ marginBottom: 12 }}>
+        <button className="sm" onClick={() => setStep('details')}>Invoice number and register details</button></div>}
       {i.override_reason && <div className="alert">{i.status === 'Cancelled' ? i.override_reason : <>Raised without a received PO. Reason: {i.override_reason}</>}</div>}
       <div className="card" style={{ marginBottom: 12, padding: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -112,11 +118,27 @@ function InvoiceModal({ id, onClose }) {
         fields={[{ k: 'reason', label: 'Why should this invoice be written off?', type: 'textarea', required: true, full: true,
           help: 'Finance or Management approves it (not you). Void the invoice in Zoho Books / Xero once approved.' }]}
         onSubmit={async (v) => { await act(() => api.post(`/invoices/${id}/write-off`, v), 'Write-off sent for approval'); setStep(null) }} />}
-      {step && step !== 'write-off' && <FormModal title={step} submitLabel="Confirm" onClose={() => setStep(null)}
+      {step === 'details' && <DetailsForm i={i} onClose={() => { setStep(null); reload() }} />}
+      {step && step !== 'write-off' && step !== 'details' && <FormModal title={step} submitLabel="Confirm" onClose={() => setStep(null)}
         fields={step === 'Milestone Submitted' ? [{ k: 'fieldglass_ref', label: 'Fieldglass milestone / GRN request reference', required: true, full: true }]
           : step === 'Submitted' ? [{ k: 'ariba_ref', label: 'Ariba invoice reference (if applicable)', full: true, help: 'An invoice number is assigned now' }]
           : step === 'Paid' ? [{ k: 'paid_date', label: 'Payment date', type: 'date' }] : [{ k: 'note', label: 'Confirm', full: true, placeholder: 'Optional note' }]}
         onSubmit={async (v) => { await act(() => api.post(`/invoices/${id}/transition`, { to: step, ...v }), `Invoice: ${step}`); setStep(null); reload() }} />}
     </Modal>
+  )
+}
+
+function DetailsForm({ i, onClose }) {
+  const [next] = useLoad(`/invoices/${i.id}/next-number`)
+  const act = useAction()
+  if (!next) return null
+  return (
+    <FormModal title="Invoice number and register details" onClose={onClose}
+      initial={{ number: i.number || '', client_reference: i.client_reference || '', period_from: i.period_from, period_to: i.period_to }}
+      fields={[{ k: 'number', label: 'Invoice number', placeholder: next.number || 'Assigned by Books / Xero',
+        help: next.number ? `Leave empty to use ${next.number} (client numbering) when submitted` : 'Leave empty to let Books / Xero number it' },
+        { k: 'client_reference', label: 'Comments (register)', help: 'PO, SOW reference or person-month the client expects' },
+        { k: 'period_from', label: 'Inv from', type: 'date' }, { k: 'period_to', label: 'Inv to', type: 'date' }]}
+      onSubmit={async (v) => { await act(() => api.put(`/invoices/${i.id}/details`, v), 'Saved'); onClose() }} />
   )
 }

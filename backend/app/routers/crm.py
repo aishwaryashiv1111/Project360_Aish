@@ -14,13 +14,14 @@ from ..services.common import get_or_404, parse_date
 from .crud import apply, coerce
 
 router = APIRouter(prefix="/crm", tags=["crm"])
-ACCOUNT_FIELDS = ["name", "industry", "country", "website", "account_head_id", "entity_code", "procurement_system", "zoho_id"]
+FINANCE_FIELDS = ["bu_id", "short_code", "invoice_prefix", "invoice_number_format"]  # finance-owned, used by the invoice register
+ACCOUNT_FIELDS = ["name", "industry", "country", "website", "account_head_id", "entity_code", "procurement_system", "zoho_id"] + FINANCE_FIELDS
 DEAL_FIELDS = ["name", "account_id", "deal_type", "amount", "currency", "expected_close", "owner_id", "account_head_id",
                "client_requester", "description", "zoho_id", "service_line"]
 
 
 # When Zoho CRM is the source of truth, Project 360 holds a read-only mirror of accounts, contacts and deals.
-ACCOUNT_LOCAL_FIELDS = ["entity_code", "procurement_system"]  # not in Zoho CRM: owned here (Account Head = Zoho owner)
+ACCOUNT_LOCAL_FIELDS = ["entity_code", "procurement_system"] + FINANCE_FIELDS  # not in Zoho CRM: owned here (Account Head = Zoho owner)
 CONTACT_LOCAL_FIELDS = ["whatsapp_opt_in", "do_not_record"]  # consent flags used by the dialer and WhatsApp
 
 

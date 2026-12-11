@@ -91,7 +91,31 @@ class Account(Model):
     zoho_id: Mapped[str | None] = mapped_column(String(50))
     books_customer_id: Mapped[str | None] = mapped_column(String(60))
     xero_contact_id: Mapped[str | None] = mapped_column(String(60))
+    # Finance fields kept in Project 360 (not in Zoho CRM): used by the invoice register and client trackers
+    bu_id: Mapped[str | None] = mapped_column(String(20))  # finance business unit, e.g. BU022 (Vodafone)
+    short_code: Mapped[str | None] = mapped_column(String(20))  # client short name in trackers, e.g. VF
+    invoice_prefix: Mapped[str | None] = mapped_column(String(20))  # e.g. VF, AVIVA, RBS
+    invoice_number_format: Mapped[str | None] = mapped_column(String(60))  # e.g. {prefix}{yyyy}{mm}{dd}{seq:2}
     contacts = relationship("Contact", back_populates="account", cascade="all, delete-orphan")
+
+
+TAX_TREATMENTS = ["standard", "zero_rated", "reverse_charge", "exempt", "outside_scope"]
+
+
+class BillToCompany(Model):
+    """A client's legal entity that receives invoices: one account can have several (Vodafone Ltd, Vodafone Procurement Company)."""
+    __tablename__ = "bill_to_companies"
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    tax_treatment: Mapped[str] = mapped_column(String(20), default="standard")  # standard = the billing entity's VAT/GST rate
+    vat_number: Mapped[str | None] = mapped_column(String(40))
+    address: Mapped[str | None] = mapped_column(Text)
+    invoice_prefix: Mapped[str | None] = mapped_column(String(20))  # overrides the account's, e.g. VPC
+    invoice_number_format: Mapped[str | None] = mapped_column(String(60))
+    accounting_tax_code: Mapped[str | None] = mapped_column(String(60))  # Books tax_id / Xero TaxType for this treatment
+    books_customer_id: Mapped[str | None] = mapped_column(String(60))
+    xero_contact_id: Mapped[str | None] = mapped_column(String(60))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class Contact(Model):
@@ -200,6 +224,23 @@ class Sow(Model):
     sections: Mapped[list] = mapped_column(JSON, default=list)
     fieldglass_sow_id: Mapped[str | None] = mapped_column(String(60))
     history: Mapped[list] = mapped_column(JSON, default=list)  # [{at, by, from, to, comment}]
+    # ---- client SOW tracker fields (were manual columns on the Zoho Analytics export)
+    client_division: Mapped[str | None] = mapped_column(String(60))  # e.g. VF-UK, VF-VOIS, VF-GROUP, VF-RICOH
+    procurement_route: Mapped[str | None] = mapped_column(String(30))  # Fieldglass | Ariba | Intermediary | Direct
+    client_ref: Mapped[str | None] = mapped_column(String(200))  # Fieldglass SOW no. / RICOH ref / CPR bid id (one per line)
+    client_manager: Mapped[str | None] = mapped_column(String(100))
+    client_po_contact: Mapped[str | None] = mapped_column(String(100))
+    spoc_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # Sandhata SPOC
+    bill_to_id: Mapped[int | None] = mapped_column(ForeignKey("bill_to_companies.id"))
+    cap_by_milestone: Mapped[bool | None] = mapped_column(Boolean, default=False)  # T&M invoice = MIN(timesheet value, milestone)
+    fy_label: Mapped[str | None] = mapped_column(String(30))  # override of the computed financial year
+    sent_on: Mapped[date | None] = mapped_column(Date)  # sent to client
+    portal_raised_on: Mapped[date | None] = mapped_column(Date)  # Fieldglass: raised, reviewed, accepted, approved
+    portal_reviewed_on: Mapped[date | None] = mapped_column(Date)
+    portal_accepted_on: Mapped[date | None] = mapped_column(Date)
+    portal_approved_on: Mapped[date | None] = mapped_column(Date)
+    tracker_status: Mapped[str | None] = mapped_column(String(10))  # Open | Closed; empty = worked out from the PO
+    status_notes: Mapped[list | None] = mapped_column(JSON, default=list)  # [{on, by, text}]
     project = relationship("Project")
 
 
@@ -244,6 +285,7 @@ class PurchaseOrder(Model):
     valid_to: Mapped[date | None] = mapped_column(Date)
     next_follow_up: Mapped[date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
+    issued_by: Mapped[str | None] = mapped_column(String(60))  # client, or an intermediary such as RICOH
 
 
 class PoChase(Model):
@@ -289,6 +331,17 @@ class JobCodeMap(Model):
     job_code: Mapped[str] = mapped_column(String(80))
     sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
     team: Mapped[str | None] = mapped_column(String(100))
+    # client work item, as the client's timesheet pack (e.g. Vodafone TRE) shows it
+    client_code: Mapped[str | None] = mapped_column(String(60))  # Project code / defect id / PBI, e.g. STLVF-2003
+    budget_group: Mapped[str | None] = mapped_column(String(100))  # e.g. Test Management
+    description: Mapped[str | None] = mapped_column(String(200))
+    comments: Mapped[str | None] = mapped_column(String(200))
+    client_lead: Mapped[str | None] = mapped_column(String(100))  # client project manager / lead
+    wbs: Mapped[str | None] = mapped_column(String(60))
+    cost_centre: Mapped[str | None] = mapped_column(String(60))
+    auc: Mapped[str | None] = mapped_column(String(60))
+    item_status: Mapped[str | None] = mapped_column(String(40))
+    bill_rate_day: Mapped[float | None] = mapped_column(Float)  # rate for this work item; empty = the person's forecast rate
 
 
 class Timesheet(Model):
@@ -367,6 +420,11 @@ class Invoice(Model):
     amount_paid: Mapped[float | None] = mapped_column(Float)
     balance_due: Mapped[float | None] = mapped_column(Float)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime)
+    period_from: Mapped[date | None] = mapped_column(Date)  # service period (Inv From / Inv To)
+    period_to: Mapped[date | None] = mapped_column(Date)
+    bill_to_id: Mapped[int | None] = mapped_column(ForeignKey("bill_to_companies.id"))
+    bill_to_name: Mapped[str | None] = mapped_column(String(200))  # company name as invoiced
+    client_reference: Mapped[str | None] = mapped_column(String(200))  # the register's Comments: PO, SOW ref or person-month
 
 
 # ---------------------------------------------------------------- platform

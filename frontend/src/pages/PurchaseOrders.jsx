@@ -67,6 +67,7 @@ function PoDrawer({ id, onClose }) {
               <label className="f full">Client PO number *<input placeholder="e.g. Ariba PO 45009…" value={rec.po_number || ''} onChange={(e) => setRec({ ...rec, po_number: e.target.value })} /></label>
               <label className="f">PO amount ({p.currency})<input type="number" placeholder={p.amount} value={rec.amount ?? ''} onChange={(e) => setRec({ ...rec, amount: Number(e.target.value) })} /></label>
               <label className="f">Valid to<input type="date" value={rec.valid_to || ''} onChange={(e) => setRec({ ...rec, valid_to: e.target.value })} /></label>
+              <label className="f">Issued by<input placeholder="Client, or e.g. RICOH" value={rec.issued_by || ''} onChange={(e) => setRec({ ...rec, issued_by: e.target.value })} /></label>
             </div>
             <button className="primary" style={{ marginTop: 12 }} disabled={!rec.po_number} onClick={async () => { await act(() => api.post(`/purchase-orders/${id}/receive`, rec), 'PO received. Project is now Active and can be invoiced.'); onClose() }}>Mark received</button>
           </div>

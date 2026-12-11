@@ -43,7 +43,8 @@ def _books(method: str, path: str, **kw) -> dict:
     return data
 
 
-def _books_customer(db: Session, acc: Account) -> str:
+def _books_customer(db: Session, acc) -> str:
+    """acc: the bill-to company if the invoice has one, else the account. Either keeps its Books contact id."""
     if acc.books_customer_id:
         return acc.books_customer_id
     found = _books("GET", "contacts", params={"contact_name": acc.name}).get("contacts", [])
@@ -55,13 +56,17 @@ def _books_customer(db: Session, acc: Account) -> str:
 
 def _books_post(db: Session, inv: Invoice, acc: Account, ent: Entity, reference: str) -> dict:
     cid = _books_customer(db, acc)
+    tax_code = _tax_code(db, inv, ent)
     lines = [{"name": (l["description"] or "Services")[:100], "description": l["description"], "rate": l["rate"],
-              "quantity": l.get("quantity", 1), **({"tax_id": ent.accounting_tax_code} if ent.accounting_tax_code else {})}
+              "quantity": l.get("quantity", 1), **({"tax_id": tax_code} if tax_code else {})}
              for l in inv.lines]
     body = {"customer_id": cid, "reference_number": reference[:100], "date": date.today().isoformat(),
             "payment_terms": ent.payment_terms_days, "line_items": lines,
             "notes": f"Project 360 invoice {inv.id} · {inv.kind} {inv.period or ''}".strip()}
-    out = _books("POST", "invoices", json=body)["invoice"]
+    params = {}
+    if inv.number:  # keep the client's invoice number (e.g. VF2026113001) instead of Books' auto number
+        body["invoice_number"], params["ignore_auto_number_generation"] = inv.number, "true"
+    out = _books("POST", "invoices", json=body, params=params)["invoice"]
     return {"id": out["invoice_id"], "number": out.get("invoice_number"), "status": out.get("status", "draft")}
 
 
@@ -115,7 +120,15 @@ def _xero(db: Session, method: str, path: str, **kw) -> dict:
     return r.json()
 
 
-def _xero_contact(db: Session, acc: Account) -> str:
+def _tax_code(db: Session, inv: Invoice, ent: Entity) -> str | None:
+    from ..models import BillToCompany
+    bt = db.get(BillToCompany, inv.bill_to_id) if inv.bill_to_id else None
+    if bt and bt.tax_treatment and bt.tax_treatment != "standard":
+        return bt.accounting_tax_code  # e.g. the zero-rated / reverse-charge code; None lets the ledger default apply
+    return (bt.accounting_tax_code if bt and bt.accounting_tax_code else None) or ent.accounting_tax_code
+
+
+def _xero_contact(db: Session, acc) -> str:
     if acc.xero_contact_id:
         return acc.xero_contact_id
     safe = acc.name.replace('"', '')
@@ -127,9 +140,11 @@ def _xero_contact(db: Session, acc: Account) -> str:
 
 def _xero_post(db: Session, inv: Invoice, acc: Account, ent: Entity, reference: str) -> dict:
     cid = _xero_contact(db, acc)
+    tax_code = _tax_code(db, inv, ent)
     line = lambda l: {"Description": l["description"], "Quantity": l.get("quantity", 1), "UnitAmount": l["rate"],
-                      "AccountCode": ent.accounting_account_code or "200", **({"TaxType": ent.accounting_tax_code} if ent.accounting_tax_code else {})}
+                      "AccountCode": ent.accounting_account_code or "200", **({"TaxType": tax_code} if tax_code else {})}
     body = {"Invoices": [{"Type": "ACCREC", "Contact": {"ContactID": cid}, "Date": date.today().isoformat(),
+                          **({"InvoiceNumber": inv.number} if inv.number else {}),
                           "DueDate": (date.today() + timedelta(days=ent.payment_terms_days)).isoformat(), "Reference": reference[:255],
                           "CurrencyCode": inv.currency, "LineAmountTypes": "Exclusive", "Status": "DRAFT",
                           "LineItems": [line(l) for l in inv.lines]}]}
@@ -156,14 +171,16 @@ def post_invoice(db: Session, inv: Invoice) -> dict:
     system = system_for(db, inv)
     if not system:
         raise AccountingError(f"No accounting system is set for billing entity {inv.entity_code} (Admin → Billing entities)")
+    from ..models import BillToCompany
     sow = db.get(Sow, inv.sow_id)
-    acc = db.get(Account, db.get(Project, inv.project_id).account_id)
+    acc = (db.get(BillToCompany, inv.bill_to_id) if inv.bill_to_id else None) or db.get(Account, db.get(Project, inv.project_id).account_id)
     ent = db.query(Entity).filter(Entity.code == inv.entity_code).first()
     po = db.get(PurchaseOrder, inv.po_id) if inv.po_id else None
     reference = " · ".join(x for x in [sow.number, f"PO {po.po_number}" if po and po.po_number else None, inv.period] if x)
     if not live():
         n = db.query(Invoice).filter(Invoice.accounting_system == system).count() + 1
-        res = {"id": f"mock-{system}-{uuid.uuid4().hex[:10]}", "number": f"{'BK' if system == 'zoho_books' else 'XR'}-INV-{n:05d}", "status": "draft"}
+        res = {"id": f"mock-{system}-{uuid.uuid4().hex[:10]}", "status": "draft",
+               "number": inv.number or f"{'BK' if system == 'zoho_books' else 'XR'}-INV-{n:05d}"}
     else:
         res = (_books_post if system == "zoho_books" else _xero_post)(db, inv, acc, ent, reference)
     inv.accounting_system, inv.accounting_id, inv.accounting_number = system, res["id"], res["number"]

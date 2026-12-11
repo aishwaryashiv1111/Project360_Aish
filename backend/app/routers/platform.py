@@ -1,7 +1,7 @@
 import csv
 import io
 import secrets
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..integrations import zoho
-from ..models import (AuditLog, Deal, Entity, Event, FxRate, IntegrationRun, Invoice, Project, RateCard, User, Webhook)
+from ..models import (AuditLog, Deal, Entity, Event, FxRate, IntegrationRun, Invoice, Project, RateCard, Sow, User, Webhook)
 from ..security import current_user, require
 from ..services import events, report_service
 from ..services.common import get_or_404
@@ -103,6 +103,19 @@ def status(db: Session = Depends(get_db), user=Depends(current_user)):
     }
 
 
+def _client_tables(db: Session) -> dict:
+    """The datasets behind the SOW tracker, client timesheet packs and invoice register, for Zoho Analytics dashboards."""
+    from ..services import client_outputs as co
+    flat = lambda rows: [{k: (v.isoformat() if isinstance(v, date) else v) for k, v in r.items()} for r in rows]
+    last = (date.today().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    packs = []
+    for s in db.query(Sow).filter(Sow.status == "Signed"):
+        for row in co.timesheet_pack(db, s, last)["detail"]:
+            packs.append({"sow_number": s.number, "month": last, **row})
+    return {"sow_tracker": flat(co.sow_tracker_rows(db)), "invoice_register": flat(co.invoice_register_rows(db)),
+            "timesheet_pack": packs}
+
+
 @integrations.post("/zoho-analytics/push")
 def push_analytics(data: dict = Body(default={}), db: Session = Depends(get_db), user=Depends(require("finance", "pmo"))):
     y = int(data.get("year") or date.today().year)
@@ -112,6 +125,7 @@ def push_analytics(data: dict = Body(default={}), db: Session = Depends(get_db),
         "projects": [p.to_dict() for p in db.query(Project)],
         "invoices": [{k: v for k, v in i.to_dict().items() if k != "lines"} for i in db.query(Invoice)],
         "pnl": pnl["projects"], "monthly": report_service.monthly(db, y),
+        **_client_tables(db),
     }
     try:
         result = zoho.analytics_push(db, tables)

@@ -1,0 +1,160 @@
+// Client and finance outputs: SOW tracker fields, client timesheet pack (e.g. Vodafone TRE), invoice register, bill-to companies.
+import { useState } from 'react'
+import { api, fmt, lastMonth } from '../api'
+import { FormModal, Modal, Table, opts, useAction, useLoad } from './ui'
+
+const ROUTES = ['Fieldglass', 'Ariba', 'Intermediary', 'Direct'].map((x) => ({ v: x, l: x }))
+const TAX = { standard: 'Standard (entity VAT/GST)', zero_rated: 'Zero rated', reverse_charge: 'Reverse charge (no VAT)', exempt: 'Exempt', outside_scope: 'Outside scope' }
+
+export function SowTrackerCard({ s, reload }) {
+  const [users] = useLoad('/users')
+  const [billTo] = useLoad(`/bill-to-companies`)
+  const [edit, setEdit] = useState(false)
+  const [note, setNote] = useState(false)
+  const [month, setMonth] = useState(lastMonth())
+  const act = useAction()
+  const companies = (billTo || []).filter((b) => b.account_id === s.account_id && b.active !== false)
+  const na = (d, fg) => (d ? fmt.date(d) : fg ? '—' : 'N/A')
+  const fg = s.procurement_route === 'Fieldglass'
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+        <h2 style={{ margin: 0 }}>Client SOW tracker</h2>
+        <div className="row">
+          <button className="sm" onClick={() => setNote(true)}>+ Status update</button>
+          <button className="sm" onClick={() => setEdit(true)}>Edit tracker fields</button>
+        </div>
+      </div>
+      <div className="meta">
+        <div><span>Client division</span><b>{s.client_division || '—'}</b></div><div><span>Financial year</span><b>{s.fy || '—'}</b></div>
+        <div><span>Procurement route</span><b>{s.procurement_route || '—'}</b></div><div><span>Client ref (FF / RICOH / bid)</span><b style={{ whiteSpace: 'pre-line' }}>{s.client_ref || 'N/A'}</b></div>
+        <div><span>Client manager</span><b>{s.client_manager || '—'}</b></div><div><span>Client PO SPOC</span><b>{s.client_po_contact || '—'}</b></div>
+        <div><span>Sandhata SPOC</span><b>{s.spoc_name || '—'}</b></div><div><span>Bill to</span><b>{s.bill_to_name || s.account}</b></div>
+        <div><span>Sent to client</span><b>{fmt.date(s.sent_on)}</b></div>
+        <div><span>FF raised / review</span><b>{na(s.portal_raised_on, fg)} / {na(s.portal_reviewed_on, fg)}</b></div>
+        <div><span>FF accept / approval</span><b>{na(s.portal_accepted_on, fg)} / {na(s.portal_approved_on, fg)}</b></div>
+        <div><span>Tracker status</span><b>{s.tracker_status || (s.po_number ? 'Closed' : 'Open')}{!s.tracker_status && <span className="muted small"> (from PO)</span>}</b></div>
+        <div><span>Billing</span><b>{s.cap_by_milestone ? 'T&M capped at monthly milestone' : s.billing_model}</b></div>
+      </div>
+      {(s.status_notes || []).length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <h3>Status updates</h3>
+          {[...s.status_notes].reverse().map((n, i) => <div key={i} className="small"><b>{fmt.date(n.on)}</b> · {n.text} <span className="muted">({n.by})</span></div>)}
+        </div>
+      )}
+      <div className="row" style={{ marginTop: 14, gap: 8, alignItems: 'center' }}>
+        <b className="small">Client timesheet pack</b>
+        <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 160 }} />
+        <button className="sm primary" onClick={() => api.download(`/exports/timesheet-pack.xlsx?sow_id=${s.id}&month=${month}`, `${s.number}_timesheet_pack_${month}.xlsx`)}>
+          Download pack (.xlsx)
+        </button>
+        <span className="muted small">Budget Summary, Summary and Detailed timesheet, as the client's TRE workbook</span>
+      </div>
+      {edit && <FormModal title="Client SOW tracker fields" wide onClose={() => setEdit(false)} initial={s}
+        fields={[
+          { k: 'client_division', label: 'Client division (SOW column)', placeholder: 'e.g. VF-UK, VF-VOIS, VF-GROUP' },
+          { k: 'procurement_route', label: 'Procurement route', type: 'select', options: ROUTES },
+          { k: 'client_ref', label: 'FF number / RICOH ref / bid ID', type: 'textarea', help: 'One per line' },
+          { k: 'fy_label', label: 'Financial year', placeholder: s.fy, help: 'Leave empty to work it out from the dates' },
+          { k: 'client_manager', label: 'Client manager' }, { k: 'client_po_contact', label: 'Client PO SPOC' },
+          { k: 'spoc_id', label: 'Sandhata SPOC', type: 'select', num: 1, options: opts(users) },
+          { k: 'bill_to_id', label: 'Bill to', type: 'select', num: 1, options: opts(companies), help: 'Set up in the account’s billing settings' },
+          { k: 'sent_on', label: 'Sent to client', type: 'date' },
+          { k: 'portal_raised_on', label: 'FF raised', type: 'date' }, { k: 'portal_reviewed_on', label: 'FF review', type: 'date' },
+          { k: 'portal_accepted_on', label: 'FF accept', type: 'date' }, { k: 'portal_approved_on', label: 'FF approval', type: 'date' },
+          { k: 'tracker_status', label: 'Tracker status', type: 'select', placeholder: 'Work out from the PO', options: [{ v: 'Open', l: 'Open' }, { v: 'Closed', l: 'Closed' }] },
+          { k: 'cap_by_milestone', label: 'Cap each month’s T&M invoice at that month’s milestone', type: 'checkbox', full: true },
+        ]}
+        onSubmit={async (v) => {
+          const keys = ['client_division', 'procurement_route', 'client_ref', 'fy_label', 'client_manager', 'client_po_contact', 'spoc_id', 'bill_to_id',
+            'sent_on', 'portal_raised_on', 'portal_reviewed_on', 'portal_accepted_on', 'portal_approved_on', 'tracker_status', 'cap_by_milestone']
+          await act(() => api.put(`/sows/${s.id}/tracker`, Object.fromEntries(keys.map((k) => [k, v[k] ?? null]))), 'Tracker updated')
+          setEdit(false); reload()
+        }} />}
+      {note && <FormModal title="Status update" onClose={() => setNote(false)} initial={{ on: new Date().toISOString().slice(0, 10) }}
+        fields={[{ k: 'on', label: 'Date', type: 'date' }, { k: 'text', label: 'Update', type: 'textarea', full: true, required: true }]}
+        onSubmit={async (v) => { await act(() => api.post(`/sows/${s.id}/status-notes`, v), 'Added'); setNote(false); reload() }} />}
+    </div>
+  )
+}
+
+export function SowTrackerButton({ accounts }) {
+  const [open, setOpen] = useState(false)
+  const [acc, setAcc] = useState('')
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Download SOW tracker</button>
+      {open && <Modal title="SOW tracker (.xlsx)" onClose={() => setOpen(false)}>
+        <p className="small">Same columns as the client SOW tracker: SOW, FY, Sandhata ref, FF / RICOH / bid ID, manager, SPOCs, values, dates, FF dates, POs, status and status updates.</p>
+        <label className="f">Account
+          <select value={acc} onChange={(e) => setAcc(e.target.value)}>
+            <option value="">All accounts</option>
+            {(accounts || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </label>
+        <div className="modal-actions">
+          <button onClick={() => setOpen(false)}>Cancel</button>
+          <button className="primary" onClick={() => { api.download(`/exports/sow-tracker.xlsx${acc ? `?account_id=${acc}` : ''}`, 'SOW_Tracker.xlsx'); setOpen(false) }}>Download</button>
+        </div>
+      </Modal>}
+    </>
+  )
+}
+
+export function InvoiceRegisterButton() {
+  const [open, setOpen] = useState(false)
+  const [v, setV] = useState({ date_from: '', date_to: '', entity: '', drafts: false })
+  const q = () => new URLSearchParams(Object.entries(v).filter(([, x]) => x)).toString()
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Invoice register</button>
+      {open && <Modal title="Invoice register (.xlsx)" onClose={() => setOpen(false)}>
+        <p className="small">BU ID, invoice number, company, dates, service period, rate, days, net, VAT, gross, paid, comments and PO number, by invoice date.</p>
+        <div className="form">
+          <label className="f">Invoice date from<input type="date" value={v.date_from} onChange={(e) => setV({ ...v, date_from: e.target.value })} /></label>
+          <label className="f">to<input type="date" value={v.date_to} onChange={(e) => setV({ ...v, date_to: e.target.value })} /></label>
+          <label className="f">Billing entity<select value={v.entity} onChange={(e) => setV({ ...v, entity: e.target.value })}>
+            <option value="">All</option>{['UK', 'US', 'IN', 'AE'].map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label className="f">Include drafts<input type="checkbox" style={{ width: 'auto' }} checked={v.drafts} onChange={(e) => setV({ ...v, drafts: e.target.checked })} /></label>
+        </div>
+        <div className="modal-actions">
+          <button onClick={() => setOpen(false)}>Cancel</button>
+          <button className="primary" onClick={() => { api.download(`/exports/invoice-register.xlsx?${q()}`, 'Invoice_tracker.xlsx'); setOpen(false) }}>Download</button>
+        </div>
+      </Modal>}
+    </>
+  )
+}
+
+export function BillToCompanies({ accountId, canEdit }) {
+  const [rows, reload] = useLoad('/bill-to-companies')
+  const [edit, setEdit] = useState(null)
+  const act = useAction()
+  const mine = (rows || []).filter((r) => r.account_id === accountId)
+  return (
+    <div className="card flush" style={{ marginTop: 16 }}>
+      <div className="row" style={{ justifyContent: 'space-between', padding: '14px 16px 0' }}>
+        <div><h2 style={{ margin: 0 }}>Bill-to companies</h2>
+          <p className="muted small" style={{ margin: '4px 0 0' }}>The client legal entities we invoice. VAT and invoice numbering follow the company, e.g. no UK VAT for Vodafone Procurement Company.</p></div>
+        {canEdit && <button className="sm" onClick={() => setEdit({ account_id: accountId, tax_treatment: 'standard', active: true })}>+ Company</button>}
+      </div>
+      <Table rows={mine} empty="No bill-to companies: invoices go to the account name with the entity’s VAT." onRow={canEdit ? setEdit : undefined} cols={[
+        { h: 'Company', r: (b) => <b>{b.name}</b> }, { h: 'VAT', r: (b) => TAX[b.tax_treatment] || b.tax_treatment },
+        { h: 'Invoice prefix', r: (b) => b.invoice_prefix || <span className="muted">account’s</span> }, { h: 'VAT number', k: 'vat_number' },
+        { h: 'Active', r: (b) => (b.active === false ? 'No' : 'Yes') }]} />
+      {edit && <FormModal title={edit.id ? 'Edit bill-to company' : 'New bill-to company'} wide initial={edit} onClose={() => setEdit(null)}
+        fields={[{ k: 'name', label: 'Legal name', required: true, full: true },
+          { k: 'tax_treatment', label: 'VAT treatment', type: 'select', options: Object.entries(TAX).map(([v, l]) => ({ v, l })) },
+          { k: 'vat_number', label: 'VAT number' },
+          { k: 'invoice_prefix', label: 'Invoice prefix', placeholder: 'e.g. VPC', help: 'Empty = the account’s prefix' },
+          { k: 'invoice_number_format', label: 'Number format', placeholder: '{prefix}{yyyy}{mm}{dd}{seq:2}', help: 'Empty = the account’s format' },
+          { k: 'accounting_tax_code', label: 'Books tax id / Xero tax type', help: 'For zero-rated or reverse-charge invoices' },
+          { k: 'address', label: 'Address', type: 'textarea', full: true }, { k: 'active', label: 'Active', type: 'checkbox' }]}
+        onSubmit={async (v) => {
+          const body = { ...v, account_id: accountId }
+          await act(() => (v.id ? api.put(`/bill-to-companies/${v.id}`, body) : api.post('/bill-to-companies', body)), 'Saved')
+          setEdit(null); reload()
+        }} />}
+    </div>
+  )
+}
