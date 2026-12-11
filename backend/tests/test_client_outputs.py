@@ -129,3 +129,24 @@ def test_sow_tracker_columns_and_derived_values(c):
                                         "Start \nDate", "End Date", "Sent to Vodafone", "FF\nRaised\nDate", "FF\nReview\nDate",
                                         "FF\nAccept \nDate", "FF\nApproval \nDate", "Vodafone PO", "RICOH PO", "SOW status", "Status Update"]
     c.put(f"/api/sows/{tre['id']}/tracker", json={"client_manager": "AP", "tracker_status": ""}, headers=pmo)
+
+
+def test_timesheet_upload_accepts_excel(c):
+    """Release 1: the PMO uploads the Zoho People export as it is, in Excel."""
+    from openpyxl import Workbook
+    from datetime import date as d_
+    pmo = login(c, "sowlead")
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Staff Name", "Employee ID", "Job Code", "Project Description", "Approving Manager", "Date", "Hours"])
+    for day in (2, 3, 4):
+        ws.append(["Excel Person", "XL001", "XL-001", "Excel upload test", "Mgr", d_(2026, 11, day), 8.0])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = c.post("/api/timesheets/upload-ctr", headers=pmo,
+               files={"file": ("timesheets.xlsx", io.BytesIO(buf.getvalue()),
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == 3
+    bad = c.post("/api/timesheets/upload-ctr", headers=pmo, files={"file": ("broken.xlsx", io.BytesIO(b"PK-not-really"), "application/octet-stream")})
+    assert bad.status_code == 422

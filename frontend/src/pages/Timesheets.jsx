@@ -153,7 +153,7 @@ function Ctr() {
           <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 170 }} />
           <button className="primary" disabled={busy} onClick={() => sync('zoho_people')}>Sync from Zoho People</button>
           <button disabled={busy} onClick={() => sync('zoho_analytics')}>Pull CTR from Zoho Analytics</button>
-          <label className="btn">Upload CTR (CSV)<input type="file" accept=".csv" hidden onChange={async (e) => {
+          <label className="btn">Upload timesheets (Excel or CSV)<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={async (e) => {
             const f = e.target.files[0]; if (!f) return
             const r = await act(() => api.upload('/timesheets/upload-ctr', f)); toast(`CTR uploaded: ${r.rows} lines · ${r.created} new · ${r.updated} updated · ${r.unknown_staff_lines} with unknown staff`); reload()
           }} /></label>

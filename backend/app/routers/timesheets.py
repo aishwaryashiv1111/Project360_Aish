@@ -66,10 +66,37 @@ def timesheets(month: str, account_id: int | None = None, unmapped: bool = False
     return [{**t.to_dict(), "sow_number": sows[t.sow_id].number if t.sow_id in sows else None} for t in rows]
 
 
+def _xlsx_to_csv(raw: bytes) -> str:
+    """First sheet with a header row, as CSV text for the CTR parser. Dates become ISO dates; blank rows are dropped."""
+    import csv
+    import io
+    from datetime import date, datetime
+
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception:
+        raise HTTPException(422, "Could not read the Excel file. Save it as .xlsx (or CSV) and try again.")
+    out = io.StringIO()
+    w = csv.writer(out)
+    ws = wb.worksheets[0]
+    for row in ws.iter_rows(values_only=True):
+        if row is None or all(v is None or str(v).strip() == "" for v in row):
+            continue
+        w.writerow(["" if v is None else v.date().isoformat() if isinstance(v, datetime) else v.isoformat()
+                    if isinstance(v, date) else (f"{v:g}" if isinstance(v, float) else v) for v in row])
+    return out.getvalue()
+
+
 @router.post("/timesheets/upload-ctr")
 async def upload_ctr(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
-    """Upload the Consolidated Timesheet Report (CSV, long or wide format) exported from Zoho Analytics."""
-    text = (await file.read()).decode("utf-8-sig", errors="replace")
+    """Upload the Consolidated Timesheet Report exported from Zoho People / Analytics: Excel (.xlsx) or CSV,
+    long (one row per day) or wide (one column per day) format."""
+    raw = await file.read()
+    if (file.filename or "").lower().endswith((".xlsx", ".xlsm")) or raw[:2] == b"PK":
+        text = _xlsx_to_csv(raw)
+    else:
+        text = raw.decode("utf-8-sig", errors="replace")
     try:
         rows = zoho.parse_ctr_csv(text)
     except ValueError as e:
