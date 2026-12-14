@@ -24,7 +24,7 @@ export default function PurchaseOrders() {
         <Table rows={list} onRow={(p) => setOpen(p.id)} cols={[
           { h: 'SOW', r: (p) => <b>{p.sow_number}</b> }, { h: 'Account', k: 'account' }, { h: 'PO number', r: (p) => p.po_number || '—' },
           { h: 'Status', r: (p) => <Badge s={p.status} /> }, { h: 'Amount', n: 1, r: (p) => fmt.money(p.amount, p.currency) },
-          { h: 'Remaining', n: 1, r: (p) => p.status === 'Received' ? fmt.money(p.remaining, p.currency) : '—' },
+          { h: 'Remaining', n: 1, r: (p) => p.status === 'Received' && p.remaining !== undefined ? fmt.money(p.remaining, p.currency) : '—' },
           { h: 'Requested', r: (p) => fmt.date(p.requested_on) }, { h: 'Waiting', n: 1, r: (p) => p.days_waiting != null ? `${p.days_waiting} d` : '—' },
           { h: 'Next follow-up', r: (p) => p.next_follow_up ? <span className={p.overdue_follow_up ? 'badge red' : ''}>{fmt.date(p.next_follow_up)}</span> : '—' },
         ]} />
@@ -46,8 +46,8 @@ function PoDrawer({ id, onClose }) {
       <div className="meta" style={{ marginBottom: 16 }}>
         <div><span>Account</span><b>{p.account}</b></div><div><span>SOW</span><b><Link to={`/sows/${p.sow_id}`}>{p.sow_number}</Link></b></div>
         <div><span>Status</span><b><Badge s={p.status} /></b></div><div><span>Amount</span><b>{fmt.money(p.amount, p.currency)}</b></div>
-        <div><span>PO number</span><b>{p.po_number || '—'}</b></div><div><span>Invoiced against PO</span><b>{fmt.money(p.consumed, p.currency)}</b></div>
-        <div><span>Valid to</span><b>{fmt.date(p.valid_to)}</b></div><div><span>Remaining</span><b>{fmt.money(p.remaining, p.currency)}</b></div>
+        <div><span>PO number</span><b>{p.po_number || '—'}</b></div>{p.consumed !== undefined && <div><span>Invoiced against PO</span><b>{fmt.money(p.consumed, p.currency)}</b></div>}
+        <div><span>Valid to</span><b>{fmt.date(p.valid_to)}</b></div>{p.remaining !== undefined && <div><span>Remaining</span><b>{fmt.money(p.remaining, p.currency)}</b></div>}
       </div>
       {waiting && (
         <div className="grid g2" style={{ marginBottom: 16 }}>

@@ -64,8 +64,9 @@ def test_full_lead_to_cash(c):
 
     # workflow rules (BR-03)
     assert c.post(f"/api/sows/{sow['id']}/transition", json={"to": "Signed"}, headers=pmo).status_code == 400
-    for to in ["In Review", "Approved", "Sent to Client"]:
-        assert c.post(f"/api/sows/{sow['id']}/transition", json={"to": to}, headers=pmo).status_code == 200
+    for to in ["In Review", "Approved", "Sent to Client"]:  # a SOW is approved by a PMO Lead or PMO Head (story #3)
+        who = login(c, "pmolead") if to == "Approved" else pmo
+        assert c.post(f"/api/sows/{sow['id']}/transition", json={"to": to}, headers=who).status_code == 200
     assert c.post(f"/api/sows/{sow['id']}/transition", json={"to": "Signed", "fieldglass_sow_id": "FG-1"}, headers=pmo).status_code == 200
     assert c.put(f"/api/sows/{sow['id']}", json={"value": 1}, headers=pmo).status_code == 400  # locked
 

@@ -8,7 +8,7 @@ from ..config import settings
 from ..db import get_db
 from ..integrations import accounting, zoho_crm
 from ..models import SERVICE_LINES, Approval, Budget, Invoice, OnboardingTask, Project, User
-from ..security import audit, current_user, require
+from ..security import audit, can_see_cost, current_user, require
 from ..services import controls, exceptions, invoice_service, report_service
 from ..services.common import get_or_404
 from .crud import crud_router
@@ -16,7 +16,7 @@ from .crud import crud_router
 router = APIRouter(tags=["operations"])
 hooks = APIRouter(prefix="/webhooks", tags=["provider webhooks"])
 budgets_router = crud_router(Budget, "/budgets", ["year", "month", "service_line", "revenue", "cost"], ("finance",),
-                             ("year", "month", "service_line"), order=Budget.month)
+                             ("year", "month", "service_line"), order=Budget.month, read_roles=("finance", "management", "pmo"))  # as /reports/budget
 
 
 @router.get("/app-config")
@@ -94,7 +94,7 @@ def approvals(status: str = "Pending", db: Session = Depends(get_db), user=Depen
         q = q.filter(Approval.status == status)
     return [{**a.to_dict(), "requested_by_name": names.get(a.requested_by), "decided_by_name": names.get(a.decided_by),
              "can_decide": user.role in controls.APPROVERS and (a.requested_by != user.id or user.role == "admin")}
-            for a in q.order_by(Approval.id.desc()).limit(300)]
+            for a in q.order_by(Approval.id.desc()).limit(300) if a.kind != "write_off" or can_see_cost(user)]  # write-offs hold invoice totals
 
 
 @router.post("/approvals/{aid}/decide")

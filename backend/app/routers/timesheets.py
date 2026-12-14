@@ -1,21 +1,26 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..integrations import zoho
 from ..models import (Account, Employee, Holiday, JobCodeMap, Leave, Reconciliation, RosterEntry, Sow, Timesheet)
-from ..security import audit, current_user, require
+from ..security import audit, current_user, require, strip_cost
 from ..services import recon_service
 from ..services.common import get_or_404, month_bounds
 from .crud import crud_router
 
 router = APIRouter(tags=["timesheets"])
 PMO = ("pmo",)
+PMO_FIN_MGT = ("pmo", "finance", "management")  # timesheets, leave and reconciliations: never sales (story #3)
 
 employees_router = crud_router(Employee, "/employees", ["emp_code", "name", "email", "designation", "location", "cost_rate_day", "staff_category",
-                                                         "cost_currency", "zoho_id", "active", "employment_type"], PMO + ("finance",), ("emp_code", "name"), order=Employee.name)
+                                                         "cost_currency", "zoho_id", "active", "employment_type"], PMO + ("finance",), ("emp_code", "name"), order=Employee.name,
+                               strip=strip_cost)
 holidays_router = crud_router(Holiday, "/holidays", ["location", "day", "name"], PMO, ("location", "day", "name"), order=Holiday.day)
-leaves_router = crud_router(Leave, "/leaves", ["employee_id", "day", "days", "leave_type"], PMO, ("employee_id", "day"), order=Leave.day)
+leaves_router = crud_router(Leave, "/leaves", ["employee_id", "day", "days", "leave_type"], PMO, ("employee_id", "day"), order=Leave.day,
+                            read_roles=PMO_FIN_MGT)
 
 
 # ---------------- roster (replaces the client contact list Excel)
@@ -52,7 +57,7 @@ jobcode_crud.routes = [r for r in jobcode_crud.routes if not (getattr(r, "method
 
 # ---------------- timesheets (CTR lines)
 @router.get("/timesheets")
-def timesheets(month: str, account_id: int | None = None, unmapped: bool = False, db: Session = Depends(get_db), user=Depends(current_user)):
+def timesheets(month: str, account_id: int | None = None, unmapped: bool = False, db: Session = Depends(get_db), user=Depends(require(*PMO_FIN_MGT))):
     start, end = month_bounds(month)
     q = db.query(Timesheet).filter(Timesheet.work_date >= start, Timesheet.work_date <= end)
     if unmapped:
@@ -159,7 +164,7 @@ def _recon_dict(db: Session, r: Reconciliation) -> dict:
 
 
 @router.get("/reconciliations")
-def reconciliations(db: Session = Depends(get_db), user=Depends(current_user)):
+def reconciliations(db: Session = Depends(get_db), user=Depends(require(*PMO_FIN_MGT))):
     out = []
     for r in db.query(Reconciliation).order_by(Reconciliation.month.desc()):
         d = _recon_dict(db, r)
@@ -172,7 +177,7 @@ def reconciliations(db: Session = Depends(get_db), user=Depends(current_user)):
 
 
 @router.get("/reconciliations/{rid}")
-def reconciliation(rid: int, db: Session = Depends(get_db), user=Depends(current_user)):
+def reconciliation(rid: int, db: Session = Depends(get_db), user=Depends(require(*PMO_FIN_MGT))):
     return _recon_dict(db, get_or_404(db, Reconciliation, rid))
 
 
@@ -198,6 +203,7 @@ def reopen(rid: int, data: dict = Body(default={}), db: Session = Depends(get_db
     if user.role != "admin" and user.title != "PMO Head":
         raise HTTPException(403, "Only the PMO Head can reopen an approved month")
     r.status = "Draft"
-    r.reviews = list(r.reviews) + [{"action": "Reopened", "by": user.name, "comment": data.get("comment")}]
+    r.reviews = list(r.reviews) + [{"at": datetime.utcnow().isoformat(), "action": "Reopened", "by": user.name, "by_id": user.id,
+                                    "comment": data.get("comment")}]
     db.commit()
     return _recon_dict(db, r)

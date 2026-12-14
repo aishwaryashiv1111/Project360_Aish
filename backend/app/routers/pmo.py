@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import (Account, Deal, ForecastLine, Invoice, Milestone, PmoIntake, PoChase, Project, PurchaseOrder, Sow,
                       SowTemplate, User)
-from ..security import audit, current_user, require
+from ..security import audit, can_see_cost, current_user, require
 from ..services import controls, events, sow_service
 from ..services.common import get_or_404, r2
 from ..services.invoice_service import po_consumed
@@ -96,9 +96,10 @@ def project(project_id: int, db: Session = Depends(get_db), user=Depends(current
     p = get_or_404(db, Project, project_id)
     names = _names(db)
     sows = db.query(Sow).filter(Sow.project_id == p.id).order_by(Sow.id).all()
-    return {**p.to_dict(), "account": p.account.name, "pm": names.get(p.pm_id),
-            "sows": [sow_dict(db, s, brief=True) for s in sows],
-            "invoices": [i.to_dict() for i in db.query(Invoice).filter(Invoice.project_id == p.id).order_by(Invoice.id.desc())]}
+    out = {**p.to_dict(), "account": p.account.name, "pm": names.get(p.pm_id), "sows": [sow_dict(db, s, brief=True) for s in sows]}
+    if can_see_cost(user):  # invoices are never shown to sales (story #3)
+        out["invoices"] = [i.to_dict() for i in db.query(Invoice).filter(Invoice.project_id == p.id).order_by(Invoice.id.desc())]
+    return out
 
 
 @router.put("/projects/{project_id}")
@@ -120,7 +121,7 @@ def templates(db: Session = Depends(get_db), user=Depends(current_user)):
 
 
 @router.get("/sow-templates/merge-fields")
-def merge_fields():
+def merge_fields(user=Depends(current_user)):
     return sow_service.MERGE_FIELDS
 
 
@@ -204,7 +205,32 @@ def sows(status: str | None = None, db: Session = Depends(get_db), user=Depends(
 
 @router.get("/sows/{sow_id}")
 def sow(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
-    return sow_dict(db, get_or_404(db, Sow, sow_id))
+    return hide_cost(sow_dict(db, get_or_404(db, Sow, sow_id)), user)
+
+
+FORECAST_COST_KEYS = ("cost", "margin", "margin_pct")
+
+
+def hide_forecast_cost(summary: dict, user) -> dict:
+    """Forecast summary without cost and margin, for users who may not see costs (story #3)."""
+    if can_see_cost(user):
+        return summary
+    out = {k: v for k, v in summary.items() if k not in FORECAST_COST_KEYS}
+    out["months"] = [{k: v for k, v in m.items() if k not in FORECAST_COST_KEYS} for m in summary.get("months", [])]
+    return out
+
+
+def hide_cost(d: dict, user) -> dict:
+    """SOW detail without day costs, cost, margin or invoices, for users who may not see costs (sales)."""
+    if can_see_cost(user):
+        return d
+    d = dict(d)
+    d.pop("invoices", None)
+    d["purchase_orders"] = [hide_invoiced(x, user) for x in d.get("purchase_orders", [])]
+    d["forecast_lines"] = [{k: v for k, v in f.items() if k not in ("cost_rate_day", "cost_currency")} for f in d.get("forecast_lines", [])]
+    if "forecast" in d:
+        d["forecast"] = hide_forecast_cost(d["forecast"], user)
+    return d
 
 
 @router.post("/sows")
@@ -354,11 +380,19 @@ def delete_forecast_line(fid: int, db: Session = Depends(get_db), user=Depends(r
 
 @router.get("/sows/{sow_id}/forecast")
 def forecast(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
-    return sow_service.forecast_summary(db, get_or_404(db, Sow, sow_id))
+    return hide_forecast_cost(sow_service.forecast_summary(db, get_or_404(db, Sow, sow_id)), user)
 
 
 # ================================================================ purchase orders
 PO_FIELDS = ["po_number", "amount", "currency", "client_contact", "valid_to", "next_follow_up", "notes", "status", "issued_by"]
+
+
+PO_INVOICED_KEYS = ("consumed", "remaining")
+
+
+def hide_invoiced(d: dict, user) -> dict:
+    """A PO without the amounts invoiced against it, for users who may not see invoices (sales, story #3)."""
+    return d if can_see_cost(user) else {k: v for k, v in d.items() if k not in PO_INVOICED_KEYS}
 
 
 def po_dict(db: Session, po: PurchaseOrder) -> dict:
@@ -375,14 +409,14 @@ def po_dict(db: Session, po: PurchaseOrder) -> dict:
 
 @router.get("/purchase-orders")
 def pos(db: Session = Depends(get_db), user=Depends(current_user)):
-    return [po_dict(db, p) for p in db.query(PurchaseOrder).order_by(PurchaseOrder.id.desc())]
+    return [hide_invoiced(po_dict(db, p), user) for p in db.query(PurchaseOrder).order_by(PurchaseOrder.id.desc())]
 
 
 @router.get("/purchase-orders/{po_id}")
 def po(po_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
     p = get_or_404(db, PurchaseOrder, po_id)
     names = _names(db)
-    return {**po_dict(db, p), "chases": [{**c.to_dict(), "user": names.get(c.user_id)} for c in
+    return {**hide_invoiced(po_dict(db, p), user), "chases": [{**c.to_dict(), "user": names.get(c.user_id)} for c in
                                          db.query(PoChase).filter(PoChase.po_id == p.id).order_by(PoChase.id.desc())]}
 
 

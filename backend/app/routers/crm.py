@@ -158,7 +158,7 @@ def delete_contact(cid: int, db: Session = Depends(get_db), user=Depends(require
 
 # ---------------- deals
 @router.get("/stages")
-def stages():
+def stages(user=Depends(current_user)):
     return [{"stage": s, "probability": STAGE_PROBABILITY[s]} for s in DEAL_STAGES]
 
 

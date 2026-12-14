@@ -184,10 +184,29 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
     return rec
 
 
+def _reviewers_this_cycle(rec: Reconciliation) -> set:
+    """Who has signed a level since the reconciliation last went back to Draft (rebuilt, sent back or reopened)."""
+    ids, names = set(), set()  # names only for entries written before ids were stored
+    for r in rec.reviews or []:
+        if r.get("action") in RECON_FLOW[1:]:
+            (ids.add(r["by_id"]) if r.get("by_id") else names.add(r.get("by")))
+        else:
+            ids.clear()
+            names.clear()
+    return ids, names
+
+
 def review(db: Session, rec: Reconciliation, user: User, comment: str | None, reject: bool = False) -> Reconciliation:
     if reject:
+        if rec.status == "Draft":
+            raise HTTPException(400, "The reconciliation is already in Draft")
+        # Sending back needs the title that may do the next level; an approved month needs the PMO Head.
+        needed = REVIEW_TITLES["Approved"] if rec.status == "Approved" else REVIEW_TITLES[RECON_FLOW[RECON_FLOW.index(rec.status) + 1]]
+        if user.role != "admin" and (user.title or "") not in needed:
+            raise HTTPException(403, f"Sending back from '{rec.status}' must be done by: {', '.join(needed)}")
         rec.status = "Draft"
-        rec.reviews = list(rec.reviews) + [{"at": datetime.utcnow().isoformat(), "action": "Sent back", "by": user.name, "comment": comment}]
+        rec.reviews = list(rec.reviews) + [{"at": datetime.utcnow().isoformat(), "action": "Sent back", "by": user.name, "by_id": user.id,
+                                            "comment": comment}]
         return rec
     idx = RECON_FLOW.index(rec.status)
     if idx >= len(RECON_FLOW) - 1:
@@ -196,10 +215,14 @@ def review(db: Session, rec: Reconciliation, user: User, comment: str | None, re
     allowed = REVIEW_TITLES[nxt]
     if user.role != "admin" and (user.title or "") not in allowed:
         raise HTTPException(403, f"'{nxt}' must be done by: {', '.join(allowed)}")
+    ids, names = _reviewers_this_cycle(rec)
+    if user.id in ids or user.name in names:  # applies to admin too
+        raise HTTPException(403, "Each sign-off level must be done by a different person")
     if nxt == "Approved" and rec.snapshot.get("exceptions", {}).get("unmapped_job_codes") and not comment:
         raise HTTPException(400, "There are unmapped job codes. Map them or add a comment explaining why you approve anyway")
     rec.status = nxt
-    rec.reviews = list(rec.reviews) + [{"at": datetime.utcnow().isoformat(), "action": nxt, "by": user.name, "title": user.title, "comment": comment}]
+    rec.reviews = list(rec.reviews) + [{"at": datetime.utcnow().isoformat(), "action": nxt, "by": user.name, "by_id": user.id,
+                                        "title": user.title, "comment": comment}]
     if nxt == "Approved":
         events.emit(db, "recon.approved", {"reconciliation_id": rec.id, "account_id": rec.account_id, "month": rec.month,
                                            "invoiceable_value": rec.snapshot.get("totals", {}).get("invoiceable_value")})

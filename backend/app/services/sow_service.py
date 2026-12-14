@@ -79,11 +79,14 @@ def create_sow(db: Session, project: Project, template: SowTemplate | None, titl
     return sow
 
 
+SOW_APPROVERS = ("PMO Lead", "PMO Head")  # titles that may approve a SOW (story #3)
+
+
 def transition(db: Session, sow: Sow, to: str, user: User, comment: str | None = None, fieldglass_sow_id: str | None = None) -> Sow:
     if to not in TRANSITIONS.get(sow.status, []):
         raise HTTPException(400, f"Cannot move SOW from {sow.status} to {to}")
-    if to == "Approved" and user.role not in ("finance", "admin", "pmo"):
-        raise HTTPException(403, "Only PMO/Finance can approve a SOW")
+    if to == "Approved" and user.role != "admin" and (user.role != "pmo" or (user.title or "") not in SOW_APPROVERS):
+        raise HTTPException(403, f"A SOW must be approved by: {', '.join(SOW_APPROVERS)}")
     if to in ("Approved", "Sent to Client", "Signed"):
         from .controls import assert_rates_cleared
         assert_rates_cleared(db, sow)
