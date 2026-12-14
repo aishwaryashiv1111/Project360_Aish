@@ -360,6 +360,8 @@ class Timesheet(Model):
     team: Mapped[str | None] = mapped_column(String(100))
     source: Mapped[str] = mapped_column(String(30), default="zoho_people")
     external_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    client_name: Mapped[str | None] = mapped_column(String(200))  # Zoho Analytics timelog 'Client Name' (E07-S06)
+    job_description: Mapped[str | None] = mapped_column(String(300))  # timelog 'Description(Job)'
 
 
 class Leave(Model):

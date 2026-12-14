@@ -4,6 +4,7 @@ ZOHO_MODE=mock  -> deterministic simulated data so the whole app works without c
 ZOHO_MODE=live  -> OAuth2 refresh-token flow against the configured Zoho data centre.
 """
 import csv
+import hashlib
 import io
 import json
 import os
@@ -95,6 +96,120 @@ def parse_ctr_csv(text: str) -> list[dict]:
     return rows
 
 
+# Zoho Analytics timelog export (E07-S06): one row per person and job, one column per day, values in DAYS.
+# Its last column is headed 'Total Divided Hours' but holds the row's total days.
+TIMELOG_ALIASES = {
+    "emp_code": ["emp id", "employee id"],
+    "staff_name": ["emp name", "employee name"],
+    "job_code": ["job name", "job code"],
+    "project_description": ["project name"],
+    "approving_manager": ["work item (manager)"],
+    "job_description": ["description(job)", "description (job)"],
+    "client_name": ["client name"],
+    "status": ["status"],
+    "total": ["total divided hours", "total divided days", "total days"],
+}
+TIMELOG_SOURCE = "timelog_upload"
+MAX_DAY_VALUE = 1.5  # a day cell above this is hours, not days
+TIMELOG_STATUSES = {"approved": "Approved", "pending": "Pending", "not submitted": "Not Submitted"}
+
+
+def is_timelog_layout(headers: list[str]) -> bool:
+    """The days layout is recognised by its 'Total Divided Hours' (or 'Total Days') column only, so an hours CTR that
+    happens to have a Status column is never read as days."""
+    return bool({_norm(h) for h in headers} & set(TIMELOG_ALIASES["total"]))
+
+
+def _is_date(h) -> bool:
+    try:
+        return parse_date(h) is not None
+    except ValueError:
+        return False
+
+
+def parse_timelog_csv(text: str) -> dict:
+    """Parse the days layout. Returns {"rows": [one per person/job/status/day, with days and hours], "skipped": [...],
+    "job_lines": n, "warnings": [...]}. Blank rows are dropped silently; the totals row and rows that cannot be read are skipped with a reason."""
+    reader = csv.DictReader(io.StringIO(text.lstrip("﻿")))
+    headers = reader.fieldnames or []
+    col = {}
+    for key, aliases in TIMELOG_ALIASES.items():
+        col[key] = next((h for a in aliases for h in headers if _norm(h) == a), None)
+    date_cols = [(h, parse_date(h)) for h in headers if _is_date(h)]
+    if not date_cols:
+        raise ValueError("The timelog file has no day columns (headers like 01-Dec-2026).")
+    agg, skipped, warnings, lines_read = {}, [], [], 0
+    for raw in reader:
+        rown = reader.line_num
+        vals = {k: (str(raw.get(h) or "").strip() if h else "") for k, h in col.items()}
+        if all(str(v or "").strip() == "" for v in raw.values()):
+            continue
+        who = vals["emp_code"] or vals["staff_name"]
+        if "total" in who.lower() or not who:
+            skipped.append({"row": rown, "reason": "totals row" if "total" in " ".join(str(v or "") for v in raw.values()).lower()
+                            else "no Emp ID or Emp Name"})
+            continue
+        status = TIMELOG_STATUSES.get(vals["status"].lower(), vals["status"])
+        if not status:
+            skipped.append({"row": rown, "reason": f"{who}: no Status"})
+            continue
+        days, bad = [], None
+        for h, d in date_cols:
+            v = str(raw.get(h) or "").strip()
+            if not v:
+                continue
+            try:
+                n = float(v)
+            except ValueError:
+                bad = f"{who}: '{v}' on {h} is not a number of days"
+                break
+            if n > MAX_DAY_VALUE:
+                raise ValueError(f"Row {rown}: {who} has {v} on {h}. The values look like hours, not days; "
+                                 "the timelog file must give days (1, 0.5, 0.75).")
+            if n:
+                days.append((d, n))
+        if bad:
+            skipped.append({"row": rown, "reason": bad})
+            continue
+        if not days:
+            skipped.append({"row": rown, "reason": f"{who}: no days logged"})
+            continue
+        row_total = sum(n for _, n in days)
+        if col["total"] and vals["total"]:
+            try:
+                if abs(float(vals["total"]) - row_total) > 0.001:
+                    warnings.append({"row": rown, "reason": f"{who}: days add up to {row_total:g}, Total column says {vals['total']}"})
+            except ValueError:
+                pass
+        lines_read += 1
+        base = {k: vals[k] or None for k in ("emp_code", "staff_name", "job_code", "project_description", "approving_manager",
+                                              "job_description", "client_name")}
+        for d, n in days:
+            key = ((vals["emp_code"] or vals["staff_name"]).lower(), (vals["job_code"] or "").lower(), status, d)
+            if key in agg:
+                agg[key]["days"] += n
+                agg[key]["file_rows"].add(rown)
+            else:
+                agg[key] = {**base, "status": status, "work_date": d, "days": n, "file_rows": {rown}}
+    rows = list(agg.values())
+    for r in rows:
+        r["hours"] = r["days"] * settings.hours_per_day  # stored in hours like every other CTR line
+    return {"rows": rows, "job_lines": lines_read, "skipped": skipped, "warnings": warnings,
+            "first_day": min(d for _, d in date_cols), "last_day": max(d for _, d in date_cols)}
+
+
+def timelog_report(rows: list[dict]) -> dict:
+    by_status = {}
+    for r in rows:
+        by_status[r["status"]] = round(by_status.get(r["status"], 0.0) + r["days"], 4)
+    return {
+        "people": len({(r["emp_code"] or r["staff_name"] or "").lower() for r in rows}),
+        "days": round(sum(r["days"] for r in rows), 4),
+        "days_by_status": by_status,
+        "months": sorted({r["work_date"].strftime("%Y-%m") for r in rows}),
+    }
+
+
 def _hours(v) -> float:
     if v in (None, ""):
         return 0.0
@@ -108,21 +223,47 @@ def _hours(v) -> float:
         return 0.0
 
 
+def unique_names(employees) -> dict:
+    """{lower-case name: employee} for names that belong to exactly one employee; a shared name never matches."""
+    seen, out = set(), {}
+    for e in employees:
+        k = e.name.lower()
+        if k in seen:
+            out.pop(k, None)
+        else:
+            seen.add(k)
+            out[k] = e
+    return out
+
+
+def name_counts(employees) -> dict:
+    counts = {}
+    for e in employees:
+        counts[e.name.lower()] = counts.get(e.name.lower(), 0) + 1
+    return counts
+
+
 def ingest_ctr(db: Session, rows: list[dict], source: str) -> dict:
     """Upsert CTR lines; map to employees by code/name and to SOW+team by job code."""
     emps_code = {e.emp_code.lower(): e for e in db.query(Employee).all()}
-    emps_name = {e.name.lower(): e for e in emps_code.values()}
+    emps_name = unique_names(emps_code.values())
     maps = {m.job_code.strip().lower(): m for m in db.query(JobCodeMap).all()}
     created = updated = unknown_staff = 0
     for r in rows:
         emp = emps_code.get((r.get("emp_code") or "").lower()) or emps_name.get((r.get("staff_name") or "").lower())
+        status = r.get("status") or "Approved"
         ext = f"{(r.get('emp_code') or r.get('staff_name') or '').lower()}|{r['work_date']}|{(r.get('job_code') or '').lower()}"
+        if status != "Approved":  # a Pending line must not overwrite the Approved line for the same day and job
+            ext += f"|{status.lower()}"
+        if len(ext) > 80:
+            ext = "h:" + hashlib.sha1(ext.encode()).hexdigest()
         ts = db.query(Timesheet).filter(Timesheet.external_id == ext).first()
         m = maps.get((r.get("job_code") or "").strip().lower())
         fields = dict(employee_id=emp.id if emp else None, staff_name=r.get("staff_name") or (emp.name if emp else "?"),
                       emp_code=r.get("emp_code") or (emp.emp_code if emp else None), work_date=r["work_date"], hours=float(r["hours"]),
                       job_code=r.get("job_code"), project_description=r.get("project_description"),
-                      approving_manager=r.get("approving_manager"), sow_id=m.sow_id if m else None, team=m.team if m else None,
+                      approving_manager=r.get("approving_manager"), approval_status=status, client_name=r.get("client_name"),
+                      job_description=r.get("job_description"), sow_id=m.sow_id if m else None, team=m.team if m else None,
                       source=source, external_id=ext)
         if ts:
             for k, v in fields.items():

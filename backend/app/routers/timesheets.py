@@ -3,12 +3,13 @@ from datetime import datetime
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..db import get_db
 from ..integrations import zoho
 from ..models import (Account, Employee, Holiday, JobCodeMap, Leave, Reconciliation, RosterEntry, Sow, Timesheet)
 from ..security import audit, current_user, require, strip_cost
 from ..services import recon_service
-from ..services.common import get_or_404, month_bounds
+from ..services.common import get_or_404, month_bounds, r2
 from .crud import crud_router
 
 router = APIRouter(tags=["timesheets"])
@@ -68,11 +69,13 @@ def timesheets(month: str, account_id: int | None = None, unmapped: bool = False
         from ..models import Project
         proj_acc = {p.id: p.account_id for p in db.query(Project)}
         rows = [t for t in rows if t.sow_id and proj_acc.get(sows[t.sow_id].project_id) == account_id]
-    return [{**t.to_dict(), "sow_number": sows[t.sow_id].number if t.sow_id in sows else None} for t in rows]
+    hpd = settings.hours_per_day
+    return [{**t.to_dict(), "days": r2(t.hours / hpd), "sow_number": sows[t.sow_id].number if t.sow_id in sows else None} for t in rows]
 
 
 def _xlsx_to_csv(raw: bytes) -> str:
-    """First sheet with a header row, as CSV text for the CTR parser. Dates become ISO dates; blank rows are dropped."""
+    """First sheet as CSV text for the CTR parser. Dates become ISO dates. Leading and trailing blank rows are dropped;
+    blank rows between data rows stay as empty lines so the parser's line numbers match the sheet's row numbers."""
     import csv
     import io
     from datetime import date, datetime
@@ -85,23 +88,131 @@ def _xlsx_to_csv(raw: bytes) -> str:
     out = io.StringIO()
     w = csv.writer(out)
     ws = wb.worksheets[0]
+    started, blanks = False, 0
     for row in ws.iter_rows(values_only=True):
         if row is None or all(v is None or str(v).strip() == "" for v in row):
+            blanks += started
             continue
+        if blanks:
+            out.write("\r\n" * blanks)
+            blanks = 0
+        started = True
         w.writerow(["" if v is None else v.date().isoformat() if isinstance(v, datetime) else v.isoformat()
                     if isinstance(v, date) else (f"{v:g}" if isinstance(v, float) else v) for v in row])
     return out.getvalue()
 
 
+def _csv_headers(text: str) -> list[str]:
+    import csv
+    import io
+    return next(csv.reader(io.StringIO(text.lstrip("\ufeff"))), [])
+
+
+def _timelog_scope(db: Session, rows: list[dict], first, last) -> tuple[list[Timesheet], list[int], list[int]]:
+    """What a timelog upload replaces: earlier timelog lines between the file's first and last day column, for the people
+    in the file only. Returns those lines, the accounts touched (old and new lines) and the SOWs touched."""
+    from ..models import Project
+    emps = db.query(Employee).all()
+    by_code = {e.emp_code.lower(): e for e in emps}
+    by_name = zoho.unique_names(emps)
+    codes, names, emp_ids = set(), set(), set()
+    for r in rows:
+        e = by_code.get((r.get("emp_code") or "").lower()) or by_name.get((r.get("staff_name") or "").lower())
+        if r.get("emp_code"):
+            codes.add(r["emp_code"].lower())
+        if e:
+            codes.add(e.emp_code.lower())
+            emp_ids.add(e.id)
+        if r.get("staff_name"):
+            names.add(r["staff_name"].lower())
+    old = [t for t in db.query(Timesheet).filter(Timesheet.source == zoho.TIMELOG_SOURCE, Timesheet.work_date >= first,
+                                                  Timesheet.work_date <= last)
+           if (t.emp_code or "").lower() in codes or (not t.emp_code and (t.staff_name or "").lower() in names)]
+    maps = {m.job_code.strip().lower(): m.sow_id for m in db.query(JobCodeMap)}
+    sow_ids = {maps.get((r.get("job_code") or "").strip().lower()) for r in rows} | {t.sow_id for t in old}
+    sow_ids.discard(None)
+    proj_acc = {p.id: p.account_id for p in db.query(Project)}
+    accounts = {proj_acc.get(s.project_id) for s in db.query(Sow).filter(Sow.id.in_(sow_ids or {-1}))}
+    accounts |= {r.account_id for r in db.query(RosterEntry).filter(RosterEntry.employee_id.in_(emp_ids or {-1}))}
+    accounts.discard(None)
+    return old, sorted(accounts), sorted(sow_ids)
+
+
+def _signed_off_check(db: Session, months: list[str], account_ids: list[int], sow_ids: list[int]):
+    """Refuse the upload if a touched month is past Draft in reconciliation, or invoiced, for a touched account."""
+    from ..models import Invoice
+
+    def month_label(m):
+        return datetime.strptime(f"{m}-01", "%Y-%m-%d").strftime("%B %Y")
+    names = {a.id: a.name for a in db.query(Account).filter(Account.id.in_(account_ids or [-1]))}
+    for rec in db.query(Reconciliation).filter(Reconciliation.month.in_(months), Reconciliation.account_id.in_(account_ids or [-1])):
+        if rec.status != "Draft":
+            raise HTTPException(409, f"{month_label(rec.month)} is signed off for {names.get(rec.account_id)} ({rec.status}); "
+                                     "reopen it first. Nothing was uploaded.")
+    # Only a monthly (time-based) invoice is built from these timesheets; a fixed-price milestone invoice is not.
+    inv = (db.query(Invoice).filter(Invoice.period.in_(months), Invoice.sow_id.in_(sow_ids or [-1]), Invoice.status != "Cancelled",
+                                    Invoice.kind == "Monthly").first())
+    if inv:
+        sow = db.get(Sow, inv.sow_id)
+        raise HTTPException(409, f"{month_label(inv.period)} is invoiced for {sow.number if sow else 'a SOW'} in this file; "
+                                 "cancel the invoice and reopen the reconciliation first. Nothing was uploaded.")
+
+
+def _ingest_timelog(db: Session, text: str, filename: str | None, user) -> dict:
+    """Zoho Analytics timelog (days per person and job, with Status). Replaces the same people's timelog lines between
+    the file's first and last day (E07-S06)."""
+    try:
+        parsed = zoho.parse_timelog_csv(text)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    rows = parsed["rows"]
+    if not rows:
+        raise HTTPException(422, "No days found in the timelog file. Expected Emp ID, Emp Name, Job Name, Status and one column per day.")
+    # a row with no Emp ID whose name belongs to several employees cannot be given to any of them
+    counts = zoho.name_counts(db.query(Employee).all())
+    ambiguous = [r for r in rows if not r.get("emp_code") and counts.get((r.get("staff_name") or "").lower(), 0) > 1]
+    if ambiguous:
+        dropped = {}
+        for r in ambiguous:
+            for n in r["file_rows"]:
+                dropped[n] = f"{r['staff_name']}: name matches {counts[r['staff_name'].lower()]} employees; add the Emp ID"
+        parsed["skipped"] = sorted(parsed["skipped"] + [{"row": n, "reason": why} for n, why in dropped.items()], key=lambda x: x["row"])
+        parsed["job_lines"] -= len(dropped)
+        rows = [r for r in rows if not any(r is a for a in ambiguous)]
+        if not rows:
+            raise HTTPException(422, "No days left to load: " + "; ".join(sorted(set(dropped.values()))))
+    report = zoho.timelog_report(rows)
+    first, last = parsed["first_day"], parsed["last_day"]
+    months = sorted({first.strftime("%Y-%m"), last.strftime("%Y-%m"), *report["months"]})
+    old, account_ids, sow_ids = _timelog_scope(db, rows, first, last)
+    _signed_off_check(db, months, account_ids, sow_ids)
+    for t in old:  # uploading the same days again replaces them, never doubles them
+        db.delete(t)
+    db.flush()
+    result = zoho.ingest_ctr(db, rows, zoho.TIMELOG_SOURCE)
+    accounts = sorted(a.name for a in db.query(Account).filter(Account.id.in_(account_ids or [-1])))
+    out = {"layout": "days", **report, "job_lines": parsed["job_lines"], "from": first.isoformat(), "to": last.isoformat(),
+           "accounts": accounts, "replaced": len(old), **result, "skipped": parsed["skipped"], "warnings": parsed["warnings"]}
+    zoho.record_run(db, "ctr_upload", "success", {"file": filename, **{k: v for k, v in out.items() if k not in ("skipped", "warnings")},
+                                                  "skipped": len(parsed["skipped"])})
+    audit(db, user, "upload", "CTR", None, {"file": filename, "layout": "days", "days": out["days"], "rows": out["rows"],
+                                            "skipped": len(parsed["skipped"])})
+    db.commit()
+    return out
+
+
 @router.post("/timesheets/upload-ctr")
 async def upload_ctr(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
     """Upload the Consolidated Timesheet Report exported from Zoho People / Analytics: Excel (.xlsx) or CSV,
-    long (one row per day) or wide (one column per day) format."""
+    long (one row per day) or wide (one column per day) format, in hours; or the Zoho Analytics timelog
+    (Emp ID, Emp Name, ..., Status, one column per day, Total Divided Hours) in days."""
     raw = await file.read()
     if (file.filename or "").lower().endswith((".xlsx", ".xlsm")) or raw[:2] == b"PK":
         text = _xlsx_to_csv(raw)
     else:
         text = raw.decode("utf-8-sig", errors="replace")
+    if zoho.is_timelog_layout(_csv_headers(text)):
+        return _ingest_timelog(db, text, file.filename, user)
     try:
         rows = zoho.parse_ctr_csv(text)
     except ValueError as e:
@@ -112,7 +223,7 @@ async def upload_ctr(file: UploadFile = File(...), db: Session = Depends(get_db)
     zoho.record_run(db, "ctr_upload", "success", {"file": file.filename, **result})
     audit(db, user, "upload", "CTR", None, result)
     db.commit()
-    return result
+    return {"layout": "hours", **result}
 
 
 # ---------------- leave sheet and holiday calendar uploads (E07-S05)
