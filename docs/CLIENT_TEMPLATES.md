@@ -51,6 +51,11 @@ The template's numbers map to: `VF{yyyy}{mm}{dd}{seq:2}`, `VPC…` (same, prefix
 
 Tracker fields stay editable after signature (they describe paperwork, not the contract): SOW → Client SOW tracker → Edit tracker fields.
 
+Import (PMO and finance): Statements of work → Import SOW tracker, for one account. Rows match SOWs by Sandhata Ref, else create a SOW on the chosen
+project (default: the account's latest open project). Only cells that differ from the current export are written; empty and `N/A` cells change
+nothing; description, type, value and dates change only on Draft SOWs. Vodafone PO / RICOH PO numbers create or complete received POs with that issuer.
+Status Update lines not yet shown are added as dated status notes. Uploading again changes nothing.
+
 ## 3. Client timesheet pack (Vodafone TRE)
 
 Built from approved Zoho People timesheets for one SOW and month. Each Zoho People job code is mapped (Timesheets &

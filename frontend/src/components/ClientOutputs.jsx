@@ -1,7 +1,7 @@
 // Client and finance outputs: SOW tracker fields, client timesheet pack (e.g. Vodafone TRE), invoice register, bill-to companies.
 import { useState } from 'react'
 import { api, fmt, lastMonth } from '../api'
-import { FormModal, Modal, Table, opts, useAction, useLoad } from './ui'
+import { FormModal, Modal, Table, opts, useAction, useApp, useLoad } from './ui'
 
 const ROUTES = ['Fieldglass', 'Ariba', 'Intermediary', 'Direct'].map((x) => ({ v: x, l: x }))
 const TAX = { standard: 'Standard (entity VAT/GST)', zero_rated: 'Zero rated', reverse_charge: 'Reverse charge (no VAT)', exempt: 'Exempt', outside_scope: 'Outside scope' }
@@ -95,6 +95,57 @@ export function SowTrackerButton({ accounts }) {
         <div className="modal-actions">
           <button onClick={() => setOpen(false)}>Cancel</button>
           <button className="primary" onClick={() => { api.download(`/exports/sow-tracker.xlsx${acc ? `?account_id=${acc}` : ''}`, 'SOW_Tracker.xlsx'); setOpen(false) }}>Download</button>
+        </div>
+      </Modal>}
+    </>
+  )
+}
+
+export function SowTrackerImportButton({ accounts }) {
+  const { user } = useApp()
+  const [open, setOpen] = useState(false)
+  const [acc, setAcc] = useState('')
+  const [project, setProject] = useState('')
+  const [file, setFile] = useState(null)
+  const [res, setRes] = useState(null)
+  const [projects] = useLoad('/projects')
+  const act = useAction()
+  if (!user || !['pmo', 'finance', 'admin'].includes(user.role)) return null
+  const mine = (projects || []).filter((p) => String(p.account_id) === acc && p.status !== 'Closed')
+  const close = () => { setOpen(false); setRes(null); setFile(null) }
+  const run = async () => {
+    const q = new URLSearchParams({ account_id: acc, ...(project ? { project_id: project } : {}) })
+    setRes(await act(() => api.upload(`/imports/sow-tracker?${q}`, file), 'Import finished'))
+  }
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Import SOW tracker</button>
+      {open && <Modal title="Import SOW tracker (.xlsx)" onClose={close}>
+        <p className="small">Rows match SOWs by Sandhata Ref; other rows create new SOWs. Vodafone PO and RICOH PO numbers become received POs.
+          Empty and N/A cells change nothing. Signed SOWs keep their description, value and dates. Uploading again updates in place.</p>
+        <div className="form">
+          <label className="f">Account
+            <select value={acc} onChange={(e) => { setAcc(e.target.value); setProject('') }}>
+              <option value="">Choose…</option>
+              {(accounts || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <label className="f">Project for new SOWs
+            <select value={project} onChange={(e) => setProject(e.target.value)} disabled={!acc}>
+              <option value="">Latest open project</option>
+              {mine.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
+            </select>
+          </label>
+          <label className="f full">Tracker file<input type="file" accept=".xlsx,.xlsm" onChange={(e) => setFile(e.target.files[0])} /></label>
+        </div>
+        {res && <div className="alert ok" style={{ marginTop: 14 }}>
+          {res.rows} rows read · {res.created} created · {res.updated} updated · {res.unchanged} unchanged · {res.skipped.length} skipped
+          {res.skipped.length > 0 && <div>Skipped: {res.skipped.map((x) => `row ${x.row}${x.ref ? ` (${x.ref})` : ''}: ${x.reason}`).join('; ')}</div>}
+          {res.notes.length > 0 && <div>Notes: {res.notes.map((x) => `row ${x.row} (${x.ref}): ${x.note}`).join('; ')}</div>}
+        </div>}
+        <div className="modal-actions">
+          <button onClick={close}>Done</button>
+          <button className="primary" disabled={!acc || !file} onClick={run}>Import</button>
         </div>
       </Modal>}
     </>

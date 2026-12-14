@@ -1,12 +1,12 @@
 """Client and finance outputs in their template layouts, plus the manual tracker fields behind them."""
 from datetime import date
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import TAX_TREATMENTS, Account, BillToCompany, Invoice, Sow
+from ..models import TAX_TREATMENTS, Account, BillToCompany, Invoice, Project, Sow
 from ..security import audit, require
 from ..services import client_outputs as co
 from ..services.common import get_or_404, parse_date
@@ -58,6 +58,36 @@ def sow_tracker_xlsx(account_id: int | None = None, db: Session = Depends(get_db
     acc = get_or_404(db, Account, account_id) if account_id else None
     name = (co.client_short(acc) if acc else "All") + "_SOW_Tracker"
     return _xlsx(co.sow_tracker_xlsx(co.sow_tracker_rows(db, account_id), acc), f"{name}_{date.today():%Y%m%d}.xlsx")
+
+
+@router.post("/imports/sow-tracker")
+async def import_sow_tracker(account_id: int, project_id: int | None = None, file: UploadFile = File(...),
+                             db: Session = Depends(get_db), user=Depends(require("pmo", "finance"))):
+    """Upload the client SOW tracker (.xlsx) for an account: rows match SOWs by Sandhata Ref, else create them on
+    project_id (or the account's latest open project); PO numbers create or complete received POs."""
+    from ..services import sow_tracker_import as sti
+    acc = get_or_404(db, Account, account_id)
+    project = None
+    if project_id:
+        project = get_or_404(db, Project, project_id)
+        if project.account_id != acc.id:
+            raise HTTPException(422, f"Project {project.code} is not on account {acc.name}")
+    raw = await file.read()
+    try:
+        report = sti.import_tracker(db, raw, acc, project, user)
+    except sti.TrackerError as e:
+        db.rollback()
+        raise HTTPException(422, str(e))
+    audit(db, user, "import", "SowTracker", acc.id,
+          {"file": file.filename, "project_id": project.id if project else None, "rows": report["rows"], "created": report["created"],
+           "updated": report["updated"], "unchanged": report["unchanged"], "skipped": len(report["skipped"]),
+           "sows": [(x["ref"], x["result"]) for x in report["sows"] if x["result"] != "unchanged"]})
+    for x in report["sows"]:
+        if x["result"] != "unchanged":
+            audit(db, user, "create" if x["result"] == "created" else "update", "Sow", x["sow_id"],
+                  {"source": "SOW tracker import", "changed": x["changed"]})
+    db.commit()
+    return report
 
 
 TRACKER_FIELDS = ["client_division", "procurement_route", "client_ref", "client_manager", "client_po_contact", "spoc_id", "bill_to_id",
