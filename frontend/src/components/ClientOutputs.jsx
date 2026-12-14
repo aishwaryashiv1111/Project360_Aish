@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { api, fmt, lastMonth } from '../api'
 import { FormModal, Modal, Table, opts, useAction, useLoad } from './ui'
 
-const ROUTES = ['Fieldglass', 'Ariba', 'Intermediary', 'Direct'].map((x) => ({ v: x, l: x }))
+const ROUTES = ['Fieldglass', 'Ariba', 'Oracle', 'Email', 'Intermediary', 'Direct'].map((x) => ({ v: x, l: x }))
 const TAX = { standard: 'Standard (entity VAT/GST)', zero_rated: 'Zero rated', reverse_charge: 'Reverse charge (no VAT)', exempt: 'Exempt', outside_scope: 'Outside scope' }
 
 export function SowTrackerCard({ s, reload }) {

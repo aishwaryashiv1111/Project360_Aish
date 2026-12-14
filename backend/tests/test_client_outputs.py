@@ -85,6 +85,9 @@ def test_capped_monthly_invoice_and_client_number(c):
     assert inv["client_reference"] == "3006440423"
     # the same month cannot be billed twice through the milestone
     assert c.post("/api/invoices/monthly", json={"sow_id": tre["id"], "month": "2026-11"}, headers=fin).status_code == 400
+    # TRE's procurement route is Fieldglass: milestone and GRN come before the invoice is submitted (#31)
+    for step, body in [("Milestone Submitted", {"fieldglass_ref": "FG-MS-TRE-202611"}), ("GRN Approved", {})]:
+        assert c.post(f"/api/invoices/{inv['id']}/transition", json={"to": step, **body}, headers=fin).status_code == 200
     sub = c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Submitted"}, headers=fin).json()
     assert sub["number"] == "VF2026113001"
 

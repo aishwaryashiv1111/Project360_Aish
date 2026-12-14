@@ -5,6 +5,16 @@ import { InvoiceRegisterButton } from '../components/ClientOutputs'
 
 const INV_FLOW = ['Draft', 'Milestone Submitted', 'GRN Approved', 'Submitted', 'Paid']
 const ACC = { zoho_books: 'Zoho Books', xero: 'Xero' }
+const PORTALS = ['Ariba', 'Oracle']
+
+// The fields asked for when submitting: the procurement route decides whether a portal reference is needed (#31)
+function submitFields(route) {
+  if (PORTALS.includes(route)) return [{ k: 'portal_ref', label: `${route} invoice reference`, required: true, full: true, help: 'An invoice number is assigned now' }]
+  if (route === 'Email') return [{ k: 'portal_ref', label: 'Reference (optional)', full: true, help: 'Sent to the client by email. An invoice number is assigned now' }]
+  return [{ k: 'portal_name', label: 'Invoice portal', type: 'select', placeholder: route === 'Fieldglass' ? 'Fieldglass' : 'None',
+    options: [...PORTALS, 'Email'].map((x) => ({ v: x, l: x })) },
+    { k: 'portal_ref', label: 'Portal invoice reference', help: 'Needed for Ariba or Oracle. An invoice number is assigned now' }]
+}
 
 export default function Invoices() {
   const [tab, setTab] = useState('Ready to invoice')
@@ -60,7 +70,8 @@ export default function Invoices() {
         <div className="card flush">
           <Table rows={tab === 'Open invoices' ? open$ : rows} onRow={(i) => setOpen(i.id)} cols={[
             { h: 'Number', r: (i) => <b>{i.number || 'Draft'}</b> }, { h: 'Account', k: 'account' }, { h: 'SOW', k: 'sow_number' }, { h: 'Kind', k: 'kind' },
-            { h: 'Period', r: (i) => fmt.month(i.period) }, { h: 'PO', k: 'po_number' }, { h: 'Total', n: 1, r: (i) => fmt.money(i.total, i.currency) },
+            { h: 'Period', r: (i) => fmt.month(i.period) }, { h: 'PO', k: 'po_number' },
+            { h: 'Portal', r: (i) => i.portal_name ? <span className="small">{i.portal_name}<div className="muted">{i.portal_ref}</div></span> : <span className="muted small">{i.route || '—'}</span> }, { h: 'Total', n: 1, r: (i) => fmt.money(i.total, i.currency) },
             { h: 'Accounting', r: (i) => i.accounting_system ? <span className="small">{ACC[i.accounting_system]}<div className="muted">{i.accounting_status}</div></span> : <span className="muted small">not posted</span> },
             { h: 'Due', r: (i) => <span className={i.overdue ? 'badge red' : ''}>{fmt.date(i.due_date)}</span> }, { h: 'Status', r: (i) => <Badge s={i.status} /> }]} />
         </div>
@@ -80,11 +91,12 @@ function InvoiceModal({ id, onClose }) {
   if (!i) return null
   return (
     <Modal title={`${i.number || 'Draft invoice'} · ${i.account}`} onClose={onClose} wide>
-      {i.status !== 'Cancelled' && <Flow steps={INV_FLOW} current={i.status} />}
+      {i.status !== 'Cancelled' && <Flow steps={(i.steps || []).includes(i.status) ? i.steps : INV_FLOW} current={i.status} />}
       <div className="meta" style={{ marginBottom: 14 }}>
         <div><span>SOW</span><b>{i.sow_number}</b></div><div><span>PO</span><b>{i.po_number || (i.override_reason ? 'Override' : '—')}</b></div>
         <div><span>Kind / period</span><b>{i.kind} · {fmt.month(i.period)}</b></div><div><span>Entity</span><b>{i.entity_code}</b></div>
-        <div><span>Fieldglass ref</span><b>{i.fieldglass_ref || '—'}</b></div><div><span>Ariba ref</span><b>{i.ariba_ref || '—'}</b></div>
+        <div><span>Procurement route</span><b>{i.route || 'Not set'}</b></div><div><span>Fieldglass ref</span><b>{i.fieldglass_ref || '—'}</b></div>
+        <div><span>Portal</span><b>{i.portal_name || '—'}</b></div><div><span>Portal ref</span><b>{i.portal_ref || i.ariba_ref || '—'}</b></div>
         <div><span>Issued</span><b>{fmt.date(i.issue_date)}</b></div><div><span>Due</span><b>{fmt.date(i.due_date)}</b></div>
         <div><span>Bill to</span><b>{i.bill_to_name || i.account}</b></div><div><span>Service period</span><b>{fmt.date(i.period_from)} – {fmt.date(i.period_to)}</b></div>
         <div><span>Register comment</span><b>{i.client_reference || '—'}</b></div><div><span>VAT</span><b>{i.tax_name || '—'} {i.tax_rate ? `${i.tax_rate}%` : ''}</b></div>
@@ -112,7 +124,7 @@ function InvoiceModal({ id, onClose }) {
         <div className="row">
           {i.status === 'Submitted' && <button className="danger" onClick={() => setStep('write-off')}>Request write-off</button>}
           {i.allowed_transitions.map((to) => <button key={to} className={to === 'Cancelled' ? 'danger' : 'primary'} onClick={() => setStep(to)}>
-          {{ 'Milestone Submitted': 'Submitted in Fieldglass', 'GRN Approved': 'GRN approved', Submitted: 'Submit invoice (Ariba / client)', Paid: 'Mark paid', Cancelled: 'Cancel', Draft: 'Back to draft' }[to] || to}</button>)}</div>
+          {{ 'Milestone Submitted': 'Submitted in Fieldglass', 'GRN Approved': 'GRN approved', Submitted: PORTALS.includes(i.route) ? `Submit in ${i.route}` : i.route === 'Email' ? 'Submit (email)' : 'Submit invoice', Paid: 'Mark paid', Cancelled: 'Cancel', Draft: 'Back to draft' }[to] || to}</button>)}</div>
       </div>
       {step === 'write-off' && <FormModal title="Request write-off" submitLabel="Send for approval" onClose={() => setStep(null)}
         fields={[{ k: 'reason', label: 'Why should this invoice be written off?', type: 'textarea', required: true, full: true,
@@ -121,7 +133,7 @@ function InvoiceModal({ id, onClose }) {
       {step === 'details' && <DetailsForm i={i} onClose={() => { setStep(null); reload() }} />}
       {step && step !== 'write-off' && step !== 'details' && <FormModal title={step} submitLabel="Confirm" onClose={() => setStep(null)}
         fields={step === 'Milestone Submitted' ? [{ k: 'fieldglass_ref', label: 'Fieldglass milestone / GRN request reference', required: true, full: true }]
-          : step === 'Submitted' ? [{ k: 'ariba_ref', label: 'Ariba invoice reference (if applicable)', full: true, help: 'An invoice number is assigned now' }]
+          : step === 'Submitted' ? submitFields(i.route)
           : step === 'Paid' ? [{ k: 'paid_date', label: 'Payment date', type: 'date' }] : [{ k: 'note', label: 'Confirm', full: true, placeholder: 'Optional note' }]}
         onSubmit={async (v) => { await act(() => api.post(`/invoices/${id}/transition`, { to: step, ...v }), `Invoice: ${step}`); setStep(null); reload() }} />}
     </Modal>

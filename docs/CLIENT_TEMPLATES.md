@@ -25,6 +25,8 @@ those manual columns and produces each workbook in the same layout. The same dat
 | Comments | Register comment: defaults to the PO number, else the SOW client ref; editable (e.g. "MSG SOW 1", "Cherishma Nov 26") |
 | PO Number | The received PO, else the comment |
 | Currency *(added)* | Invoice currency: the template mixes GBP and USD invoices without saying which |
+| Portal *(added)* | Where the invoice was submitted: Ariba, Oracle, Fieldglass or Email, from the SOW's procurement route |
+| Portal Ref *(added)* | The invoice's reference in that portal (needed for Ariba and Oracle) |
 
 Numbering tokens: `{prefix}` `{yyyy}` `{yy}` `{mm}` `{dd}` (service-period end) `{seq:2}` (nth invoice with the same stem) `{run:5}` (running number).
 The template's numbers map to: `VF{yyyy}{mm}{dd}{seq:2}`, `VPC…` (same, prefix on the bill-to company), `Adexo{dd}{mm}{yy}{seq:2}`,
