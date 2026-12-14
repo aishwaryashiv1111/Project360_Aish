@@ -348,3 +348,21 @@ def test_name_matching_two_employees_is_skipped(c):
     assert out["people"] == 1 and out["job_lines"] == 1 and out["days"] == 1
     got = [t for t in c.get("/api/timesheets?month=2027-06", headers=h).json() if t["source"] == "timelog_upload"]
     assert [(t["emp_code"], t["work_date"]) for t in got] == [("SAN9902", jun[1].isoformat())]
+
+
+def test_a_milestone_invoice_does_not_lock_the_month(c):
+    """Only a monthly (time-based) invoice locks a month's timesheets; a fixed-price milestone invoice does not."""
+    pmo, fin = login(c, "sowlead"), login(c, "finance")
+    nb = next(s for s in c.get("/api/sows", headers=pmo).json()
+              if s["account"] == "Northbridge Bank" and s["status"] == "Signed" and s["number"].startswith("SOW-NORT-"))
+    ms = c.post(f"/api/sows/{nb['id']}/milestones", json={"name": "Lock test", "amount": 1000, "due_date": "2026-12-15"},
+                headers=pmo).json()
+    c.post(f"/api/milestones/{ms['id']}/complete", headers=pmo)
+    inv = c.post(f"/api/invoices/milestone/{ms['id']}", json={"override_reason": "Test: billing ahead of PO"}, headers=fin)
+    assert inv.status_code == 200, inv.text
+    period = inv.json()["period"]  # a milestone invoice carries the month it was raised in
+    y, m = int(period[:4]), int(period[5:7])
+    days = weekdays(date(y, m, 1), date(y + (m == 12), m % 12 + 1, 1))[:-1] if m == 12 else weekdays(date(y, m, 1), date(y, m + 1, 1))
+    days = [d for d in days if d.month == m]
+    r = post(c, login(c, "pmohead"), timelog(days, [("SAN3004", "Ravi Desai", "NB-IPM-001", "Approved", {days[2]: 1})]))
+    assert r.status_code == 200, r.text

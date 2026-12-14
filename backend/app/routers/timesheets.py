@@ -149,8 +149,9 @@ def _signed_off_check(db: Session, months: list[str], account_ids: list[int], so
         if rec.status != "Draft":
             raise HTTPException(409, f"{month_label(rec.month)} is signed off for {names.get(rec.account_id)} ({rec.status}); "
                                      "reopen it first. Nothing was uploaded.")
-    inv = (db.query(Invoice).filter(Invoice.period.in_(months), Invoice.sow_id.in_(sow_ids or [-1]), Invoice.status != "Cancelled")
-           .first())
+    # Only a monthly (time-based) invoice is built from these timesheets; a fixed-price milestone invoice is not.
+    inv = (db.query(Invoice).filter(Invoice.period.in_(months), Invoice.sow_id.in_(sow_ids or [-1]), Invoice.status != "Cancelled",
+                                    Invoice.kind == "Monthly").first())
     if inv:
         sow = db.get(Sow, inv.sow_id)
         raise HTTPException(409, f"{month_label(inv.period)} is invoiced for {sow.number if sow else 'a SOW'} in this file; "
