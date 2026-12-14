@@ -154,10 +154,10 @@ function Ctr() {
     toast(`${what} uploaded: ${r.rows} rows · ${r.created} new · ${r.updated} updated${skipped}`)
   }
   const timelogMsg = (r) => {
-    const st = Object.entries(r.days_by_status).map(([k, v]) => `${k} ${fmt.num(v)}`).join(', ')
+    const st = Object.entries(r.days_by_status).map(([k, v]) => `${k} ${fmt.num(v, 2)}`).join(', ')
     const sk = r.skipped.length ? ` · ${r.skipped.length} rows skipped (${r.skipped.slice(0, 3).map((s) => `row ${s.row}: ${s.reason}`).join('; ')}${r.skipped.length > 3 ? '; …' : ''})` : ''
     const unk = r.unknown_staff_lines ? ` · ${r.unknown_staff_lines} lines with unknown staff` : ''
-    return `Timelog uploaded: ${r.people} people · ${r.job_lines} job lines · ${fmt.num(r.days)} days (${st})${sk}${unk}`
+    return `Timelog uploaded: ${r.people} people · ${r.job_lines} job lines · ${fmt.num(r.days, 2)} days (${st})${sk}${unk}`
   }
   const showMsg = (r) => toast(`${r.source === 'zoho_people' ? 'Zoho People' : 'Zoho Analytics'} (${r.mode}): ${r.rows} lines · ${r.created} new · ${r.updated} updated`)
   const byPerson = {}
@@ -187,8 +187,8 @@ function Ctr() {
       <div className="card flush">
         <h2>{fmt.month(month)}: {rows?.length ?? 0} CTR lines, {Object.keys(byPerson).length} people</h2>
         <Table rows={Object.values(byPerson)} cols={[{ h: 'Staff', r: (p) => <>{p.staff_name}<div className="small muted">{p.emp_code}</div></> },
-          { h: 'Dates logged', n: 1, r: (p) => p.days.size }, { h: 'Days', n: 1, r: (p) => fmt.num(p.logged) },
-          { h: 'Not approved', n: 1, r: (p) => p.notApproved ? <Badge s={fmt.num(p.notApproved)} tone="amber" /> : '' }, { h: 'Hours', n: 1, r: (p) => fmt.num(p.hours) },
+          { h: 'Dates logged', n: 1, r: (p) => p.days.size }, { h: 'Days', n: 1, r: (p) => fmt.num(p.logged, 2) },
+          { h: 'Not approved', n: 1, r: (p) => p.notApproved ? <Badge s={fmt.num(p.notApproved, 2)} tone="amber" /> : '' }, { h: 'Hours', n: 1, r: (p) => fmt.num(p.hours) },
           { h: 'Job codes', r: (p) => <span className="mono">{[...p.jobs].join(', ')}</span> },
           { h: 'Mapped SOW', r: (p) => p.sows.size ? [...p.sows].join(', ') : <Badge s="Unmapped" tone="red" /> }]} />
       </div>
