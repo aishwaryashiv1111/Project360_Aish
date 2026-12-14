@@ -181,6 +181,10 @@ def _note(line: str, today: date) -> dict:
     return {"on": None, "text": line}
 
 
+def _note_key(n: dict) -> tuple:
+    return ((n["on"] or "")[5:10], re.sub(r"\s+", " ", n["text"]).strip().lower())
+
+
 # ---------------------------------------------------------------- import
 def _users(db: Session) -> list[User]:
     return db.query(User).filter(User.active.is_(True)).all()
@@ -196,6 +200,8 @@ def _match_user(users: list[User], name: str) -> User | None:
 
 
 def _currency_for(db: Session, sow: Sow | None, project: Project, gbp: float | None, other: float) -> str | None:
+    """Currency of the 'SOW Value (Euro / INR)' column. The guess from FX rates assumes GBP is the reporting currency
+    (FxRate.rate_to_reporting converts to GBP), as the tracker's 'SOW Value (GBP)' column does."""
     if sow and sow.currency != "GBP":
         return sow.currency
     if project.currency != "GBP":
@@ -247,10 +253,12 @@ def import_tracker(db: Session, raw: bytes, acc: Account, project: Project | Non
                 skip(f"SOW {ref} belongs to {db.get(Account, p.account_id).name}, not {acc.name}")
                 continue
             current = shown.get(s.id, {})
-        else:
-            if not open_project:
-                skip(f"No open project on {acc.name}: choose the project for new SOWs")
-                continue
+        elif not open_project:
+            skip(f"No open project on {acc.name}: choose the project for new SOWs")
+            continue
+        # each row in its own savepoint: a row that fails half way leaves nothing behind
+        sp = db.begin_nested()
+        if not s:
             p = open_project
             title = _text(cell("SOW Description")) or ref
             s = Sow(number=ref, project_id=p.id, title=title[:300], billing_model="Time & Material", currency=p.currency,
@@ -263,14 +271,15 @@ def import_tracker(db: Session, raw: bytes, acc: Account, project: Project | Non
         try:
             changed = _apply_row(db, s, p, acc, cell, current, users, issuers, notes, today,
                                  editable=created or s.status == "Draft", by=user.name)
-        except ValueError as e:
             if created:
-                db.delete(s)
-                db.flush()
+                _initial_status(db, s, p, cell, user, notes)
+            db.flush()
+        except ValueError as e:
+            sp.rollback()
             skip(str(e))
             continue
+        sp.commit()
         if created:
-            _initial_status(s, cell, user)
             report["created"] += 1
             result = "created"
         elif changed:
@@ -317,6 +326,11 @@ def _apply_row(db, s: Sow, p: Project, acc: Account, cell, current: dict, users,
         gbp, other = _money(cell("SOW Value (GBP)")), _money(cell("SOW Value (Other)"))
     except ValueError:
         raise ValueError("SOW Value is not a number")
+    if editable:
+        start = dates["Start Date"] if differs("Start Date") else s.start_date
+        end = dates["End Date"] if differs("End Date") else s.end_date
+        if start and end and end < start:
+            raise ValueError("End Date is before Start Date")
 
     # paperwork fields: always editable
     if differs("SOW"):
@@ -357,6 +371,10 @@ def _apply_row(db, s: Sow, p: Project, acc: Account, cell, current: dict, users,
         if cur:
             contract("currency", cur)
             contract("value", other)
+        elif gbp is not None and editable:
+            contract("currency", "GBP")
+            contract("value", gbp)
+            notes.append("Currency of SOW Value (Euro / INR) is unknown: the GBP value is used; check the SOW value and currency")
         else:
             notes.append("SOW Value (Euro / INR) given but its currency is unknown: value not changed")
     elif other is None and gbp is not None and differs("SOW Value (GBP)"):
@@ -366,8 +384,6 @@ def _apply_row(db, s: Sow, p: Project, acc: Account, cell, current: dict, users,
         contract("start_date", dates["Start Date"])
     if differs("End Date"):
         contract("end_date", dates["End Date"])
-    if s.start_date and s.end_date and s.end_date < s.start_date and editable:
-        raise ValueError("End Date is before Start Date")
 
     # procurement route, when not set yet
     if not s.procurement_route:
@@ -401,10 +417,16 @@ def _apply_row(db, s: Sow, p: Project, acc: Account, cell, current: dict, users,
                                                       PurchaseOrder.po_number.isnot(None)).count()
             put("tracker_status", None if st == ("Closed" if received else "Open") else st)
     # status update: add the lines the export does not show yet (never removes notes)
-    shown = set(_note_lines(current.get("Status Update")))
-    new = [ln for ln in _note_lines(cell("Status Update")) if ln not in shown]
+    # compared as (day and month, text): the export writes '05th Dec - x', the file may say '5th Dec - x' or '5 Dec - x'
+    shown = {_note_key(_note(ln, today)) for ln in _note_lines(current.get("Status Update"))}
+    new = []
+    for ln in _note_lines(cell("Status Update")):
+        nt = _note(ln, today)
+        if _note_key(nt) not in shown:
+            shown.add(_note_key(nt))
+            new.append({**nt, "by": by})
     if new:
-        s.status_notes = list(s.status_notes or []) + [{**_note(ln, today), "by": by} for ln in new]
+        s.status_notes = list(s.status_notes or []) + new
         changed.add("status_notes")
     return changed
 
@@ -422,6 +444,8 @@ def _po(db: Session, s: Sow, number: str, issuer: str, changed: set, notes: list
             po = PurchaseOrder(sow_id=s.id, amount=r2(s.value or 0), currency=s.currency, requested_on=None,
                                notes="Imported from the SOW tracker")
             db.add(po)
+            notes.append(f"PO {number}: amount assumed = SOW value ({r2(s.value or 0):,.2f} {s.currency}); check it on Purchase orders")
+            notes.append(f"PO {number}: validity not set")
         po.po_number = number
         changed.add("purchase_orders")
     if po.status not in ("Received", "Closed"):
@@ -433,7 +457,7 @@ def _po(db: Session, s: Sow, number: str, issuer: str, changed: set, notes: list
     db.flush()
 
 
-def _initial_status(s: Sow, cell, user: User):
+def _initial_status(db: Session, s: Sow, p: Project, cell, user: User, notes: list):
     """A SOW on the tracker is paperwork already under way: Signed once a PO or a Fieldglass approval is recorded,
     Sent to Client once it has been sent, else Draft. Set directly: no PO request is raised for imported SOWs."""
     has_po = any(_text(cell(k)) for k in ("Client PO", "Intermediary PO"))
@@ -446,3 +470,13 @@ def _initial_status(s: Sow, cell, user: User):
     s.status = to
     s.history = list(s.history or []) + [{"at": datetime.utcnow().isoformat(), "by": user.name, "from": "Draft", "to": to,
                                           "comment": "Status from the SOW tracker import"}]
+    if to != "Signed":
+        return
+    # what the sow.signed event does (raise_po_request), which the import does not emit
+    if not db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s.id).first():
+        db.add(PurchaseOrder(sow_id=s.id, status="Requested", amount=r2(s.value or 0), currency=s.currency,
+                             requested_on=s.portal_approved_on or s.sent_on or date.today(), next_follow_up=date.today(),
+                             notes="Raised by the SOW tracker import: signed SOW with no PO number on the tracker."))
+        notes.append("Signed with no PO number: a PO request was raised")
+    if not p.start_date:
+        p.start_date, p.end_date = s.start_date, s.end_date

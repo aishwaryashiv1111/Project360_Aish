@@ -138,7 +138,7 @@ export function SowTrackerImportButton({ accounts }) {
           </label>
           <label className="f full">Tracker file<input type="file" accept=".xlsx,.xlsm" onChange={(e) => setFile(e.target.files[0])} /></label>
         </div>
-        {res && <div className="alert ok" style={{ marginTop: 14 }}>
+        {res && <div className={res.skipped.length > 0 ? 'alert' : 'alert ok'} style={{ marginTop: 14 }}>
           {res.rows} rows read · {res.created} created · {res.updated} updated · {res.unchanged} unchanged · {res.skipped.length} skipped
           {res.skipped.length > 0 && <div>Skipped: {res.skipped.map((x) => `row ${x.row}${x.ref ? ` (${x.ref})` : ''}: ${x.reason}`).join('; ')}</div>}
           {res.notes.length > 0 && <div>Notes: {res.notes.map((x) => `row ${x.row} (${x.ref}): ${x.note}`).join('; ')}</div>}

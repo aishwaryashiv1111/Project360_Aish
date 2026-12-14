@@ -123,11 +123,13 @@ def sow_tracker_rows(db: Session, account_id: int | None = None) -> list[dict]:
         acc = db.get(Account, proj.account_id)
         pos = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s.id).order_by(PurchaseOrder.id).all()
         received = [p for p in pos if p.status in ("Received", "Closed") and p.po_number]
+        newest_first = received[::-1]  # the newest received PO per issuer (a replacement PO supersedes the first)
         route = (s.procurement_route or "").lower()
         via_intermediary = route == "intermediary"
-        client_po = next((p.po_number for p in received if not p.issued_by or p.issued_by.lower() == client_short(acc).lower()
+        client_po = next((p.po_number for p in newest_first if not p.issued_by or p.issued_by.lower() == client_short(acc).lower()
                           or p.issued_by.lower() in acc.name.lower()), None)
-        inter_po = next((p.po_number for p in received if p.issued_by and p.po_number != client_po), None)
+        inter_po = next((p.po_number for p in newest_first if p.issued_by and p.po_number != client_po
+                         and not (p.issued_by.lower() == client_short(acc).lower() or p.issued_by.lower() in acc.name.lower())), None)
         fieldglass = route == "fieldglass"
         na = "N/A"
         portal = lambda d: d if d else (None if fieldglass else na)

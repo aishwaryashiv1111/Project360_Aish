@@ -145,13 +145,16 @@ def test_po_numbers_create_received_pos_with_issuer(c):
 
 
 def test_po_on_an_existing_sow_fills_the_open_po_request(c):
-    """A signed SOW whose PO was requested but not yet received: the tracker's PO number completes that request."""
+    """A signed SOW with no PO number gets a PO request (as on signature); the tracker's PO number later completes it."""
     pmo = login(c, "pmolead")
     acc = account_id(c, pmo)
-    upload(c, pmo, workbook([dict(NEW_FIXED, Ref="TST-IMP-003", **{"Client PO": None, "SOW status": None})]), acc)
+    rep = upload(c, pmo, workbook([dict(NEW_FIXED, Ref="TST-IMP-003", **{"Client PO": None, "SOW status": None})]), acc).json()
     s = sow_by_number(c, pmo, "TST-IMP-003")
-    r = c.post("/api/purchase-orders", json={"sow_id": s["id"], "status": "Requested"}, headers=pmo)
-    assert r.status_code == 200, r.text
+    assert s["status"] == "Signed"
+    pos = s["purchase_orders"]
+    assert len(pos) == 1 and pos[0]["status"] == "Requested" and pos[0]["po_number"] is None
+    assert pos[0]["requested_on"] == "2026-04-24" and pos[0]["amount"] == 12345.68  # FF approval date, SOW value
+    assert any("PO request" in n["note"] for n in rep["notes"])
     upload(c, pmo, workbook([dict(NEW_FIXED, Ref="TST-IMP-003", **{"Client PO": "7700000003", "SOW status": None})]), acc)
     pos = sow_by_number(c, pmo, "TST-IMP-003")["purchase_orders"]
     assert len(pos) == 1 and pos[0]["po_number"] == "7700000003" and pos[0]["status"] == "Received"
@@ -269,3 +272,96 @@ def test_only_pmo_and_finance_upload_and_each_upload_is_audited(c):
     assert len(logs) >= 2
     last = logs[-1]
     assert last.entity_id == acc and last.detail["file"] == "tracker.xlsx" and last.detail["rows"] == 1
+
+
+# ---- review fixes
+DRAFT = {"SOW": "VF-TEST", "Ref": "TST-IMP-040", "Description": "Draft test SOW", "Type": "T&M", "GBP": 5000,
+         "Start": datetime(2027, 1, 1), "End": datetime(2027, 3, 31), "Sent": "N/A", "FF Raised": "N/A", "FF Review": "N/A",
+         "FF Accept": "N/A", "FF Approval": "N/A", "Client PO": "N/A", "Intermediary PO": "N/A", "Manager": "DM"}
+
+
+def test_contract_fields_update_on_a_draft_sow(c):
+    pmo = login(c, "pmolead")
+    acc = account_id(c, pmo)
+    assert upload(c, pmo, workbook([DRAFT]), acc).json()["created"] == 1
+    s = sow_by_number(c, pmo, "TST-IMP-040")
+    assert s["status"] == "Draft" and s["purchase_orders"] == []
+    rep = upload(c, pmo, workbook([dict(DRAFT, Description="Draft test SOW v2", Type="Fixed", GBP=6000.555,
+                                        End=datetime(2027, 4, 30))]), acc).json()
+    assert rep["updated"] == 1 and not rep["notes"]
+    s = sow_by_number(c, pmo, "TST-IMP-040")
+    assert (s["title"], s["billing_model"], s["value"], s["end_date"]) == ("Draft test SOW v2", "Fixed Price", 6000.56, "2027-04-30")
+
+
+def test_a_failing_row_writes_nothing(c):
+    """S1: End Date before Start Date on a Draft SOW skips the row and leaves every field as it was."""
+    pmo = login(c, "pmolead")
+    acc = account_id(c, pmo)
+    before = sow_by_number(c, pmo, "TST-IMP-040")
+    bad = dict(DRAFT, Description="Should not be saved", Manager="XX", Start=datetime(2027, 5, 1), End=datetime(2027, 2, 1),
+               **{"Status Update": "01st Dec - should not be saved"})
+    rep = upload(c, pmo, workbook([bad]), acc).json()
+    assert rep["skipped"] == [{"row": 4, "ref": "TST-IMP-040", "reason": "End Date is before Start Date"}]
+    after = sow_by_number(c, pmo, "TST-IMP-040")
+    for k in ("title", "client_manager", "start_date", "end_date", "status_notes", "value"):
+        assert after[k] == before[k], k
+
+
+def test_bad_date_or_value_skips_the_row(c):
+    pmo = login(c, "pmolead")
+    acc = account_id(c, pmo)
+    rep = upload(c, pmo, workbook([dict(DRAFT, Ref="TST-IMP-041", Start="someday"),
+                                   dict(DRAFT, Ref="TST-IMP-042", GBP="lots")]), acc).json()
+    assert rep["created"] == 0
+    reasons = {x["row"]: x["reason"] for x in rep["skipped"]}
+    assert "Start Date" in reasons[4] and "someday" in reasons[4]
+    assert "SOW Value" in reasons[5]
+    assert sow_by_number(c, pmo, "TST-IMP-041") is None and sow_by_number(c, pmo, "TST-IMP-042") is None
+
+
+def test_status_update_lines_match_by_date_and_text(c):
+    """S2: '5th Dec - x' and '5 Dec - x' are the note the export writes as '05th Dec - x': never added twice."""
+    pmo = login(c, "pmolead")
+    acc = account_id(c, pmo)
+    row = dict(DRAFT, **{"Status Update": "5th Dec - Short date note\n6 Dec - Plain date note"})
+    upload(c, pmo, workbook([row]), acc)
+    rep = upload(c, pmo, workbook([row]), acc).json()
+    assert rep["unchanged"] == 1
+    texts = [n["text"] for n in sow_by_number(c, pmo, "TST-IMP-040")["status_notes"]]
+    assert texts.count("Short date note") == 1 and texts.count("Plain date note") == 1
+
+
+def test_inr_row_and_unknown_currency(c):
+    pmo = login(c, "pmolead")
+    acc = account_id(c, pmo)
+    inr = dict(DRAFT, Ref="TST-IMP-050", GBP=940, Other=100000)  # 100000 INR at 0.0094 = 940 GBP
+    odd = dict(DRAFT, Ref="TST-IMP-051", GBP=5, Other=1000, **{"Client PO": "7700000051"})  # no rate gives 5 GBP for 1000
+    rep = upload(c, pmo, workbook([inr, odd]), acc).json()
+    assert rep["created"] == 2
+    s = sow_by_number(c, pmo, "TST-IMP-050")
+    assert (s["value"], s["currency"]) == (100000, "INR")
+    t = sow_by_number(c, pmo, "TST-IMP-051")
+    assert (t["value"], t["currency"]) == (5, "GBP")  # S3: falls back to the GBP column, never a 0 value
+    assert t["purchase_orders"][0]["amount"] == 5
+    notes = [n["note"] for n in rep["notes"] if n["ref"] == "TST-IMP-051"]
+    assert any("currency" in x.lower() for x in notes)
+    assert any("amount assumed" in x for x in notes) and any("validity not set" in x for x in notes)
+
+
+def test_po_number_on_another_sow_is_reported(c):
+    pmo = login(c, "pmolead")
+    acc = account_id(c, pmo)
+    rep = upload(c, pmo, workbook([dict(DRAFT, Ref="TST-IMP-060", **{"Client PO": "7700000001"})]), acc).json()
+    assert rep["created"] == 1
+    assert any("7700000001" in n["note"] and "TST-IMP-001" in n["note"] for n in rep["notes"])
+    assert not [p for p in sow_by_number(c, pmo, "TST-IMP-060")["purchase_orders"] if p["po_number"] == "7700000001"]
+
+
+def test_a_changed_client_po_round_trips(c):
+    """S4: a replacement PO number on the tracker is what the export shows next time."""
+    pmo = login(c, "pmolead")
+    acc = account_id(c, pmo)
+    upload(c, pmo, workbook([dict(NEW_FIXED, Manager="ZM", **{"Client PO": "7700000099"})]), acc)
+    rows = c.get(f"/api/reports/sow-tracker?account_id={acc}", headers=pmo).json()
+    row = next(r for r in rows if r["Sandhata Ref"] == "TST-IMP-001")
+    assert row["Client PO"] == "7700000099" and row["Intermediary PO"] == "N/A"
