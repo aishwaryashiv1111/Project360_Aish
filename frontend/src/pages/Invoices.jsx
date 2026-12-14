@@ -78,7 +78,7 @@ export default function Invoices() {
             { h: 'Period', r: (i) => fmt.month(i.period) }, { h: 'PO', k: 'po_number' },
             { h: 'Portal', r: (i) => i.portal_name ? <span className="small">{i.portal_name}<div className="muted">{i.portal_ref}</div></span> : <span className="muted small">{i.route || '—'}</span> }, { h: 'Total', n: 1, r: (i) => fmt.money(i.total, i.currency) },
             { h: 'Accounting', r: (i) => i.accounting_system ? <span className="small">{ACC[i.accounting_system]}<div className="muted">{i.accounting_status}</div></span> : <span className="muted small">not posted</span> },
-            { h: 'Due', r: (i) => <span className={i.overdue ? 'badge red' : ''}>{fmt.date(i.due_date)}</span> }, { h: 'Status', r: (i) => <Badge s={i.status} /> }]} />
+            { h: 'Due', r: (i) => <span className={i.overdue ? 'badge red' : ''}>{fmt.date(i.due_date)}</span> }, { h: 'Status', r: (i) => <><Badge s={i.status} />{i.confirmation_block && <div className="muted small">waiting for client confirmation</div>}</> }]} />
         </div>
       )}
       {open && <InvoiceModal id={open} onClose={() => { setOpen(null); refresh() }} />}
@@ -111,13 +111,14 @@ function InvoiceModal({ id, onClose }) {
       </div>
       {['Draft', 'Milestone Submitted', 'GRN Approved'].includes(i.status) && !i.accounting_id && <div className="row" style={{ marginBottom: 12 }}>
         <button className="sm" onClick={() => setStep('details')}>Invoice number and register details</button></div>}
+      {i.confirmation_block && <div className="alert">{i.confirmation_block}</div>}
       {i.override_reason && <div className="alert">{i.status === 'Cancelled' ? i.override_reason : <>Finance override: {i.override_reason}</>}</div>}
       <div className="card" style={{ marginBottom: 12, padding: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           {i.accounting_id ? <span>Posted to <b>{ACC[i.accounting_system]}</b> as <b>{i.accounting_number}</b> · status {i.accounting_status || '—'}
             {i.balance_due != null && <> · balance {fmt.money(i.balance_due, i.currency)}</>}</span>
             : <span className="muted">Not yet in the accounting system. It is posted automatically when you submit it, or post it now to get the invoice number.</span>}
-          {!i.accounting_id && ['Draft', 'Milestone Submitted', 'GRN Approved'].includes(i.status) &&
+          {!i.accounting_id && !i.confirmation_block && ['Draft', 'Milestone Submitted', 'GRN Approved'].includes(i.status) &&
             <button className="sm primary" onClick={async () => { await act(() => api.post(`/invoices/${id}/post-accounting`), 'Posted to accounting'); reload() }}>Post to Books / Xero</button>}
         </div>
       </div>

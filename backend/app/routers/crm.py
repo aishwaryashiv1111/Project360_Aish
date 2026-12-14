@@ -14,7 +14,7 @@ from ..services.common import get_or_404, parse_date
 from .crud import apply, coerce
 
 router = APIRouter(prefix="/crm", tags=["crm"])
-FINANCE_FIELDS = ["bu_id", "short_code", "invoice_prefix", "invoice_number_format"]  # finance-owned, used by the invoice register
+FINANCE_FIELDS = ["bu_id", "short_code", "invoice_prefix", "invoice_number_format", "invoice_needs_client_confirmation"]  # finance-owned, used by the invoice register
 ACCOUNT_FIELDS = ["name", "industry", "country", "website", "account_head_id", "entity_code", "procurement_system", "zoho_id"] + FINANCE_FIELDS
 DEAL_FIELDS = ["name", "account_id", "deal_type", "amount", "currency", "expected_close", "owner_id", "account_head_id",
                "client_requester", "description", "zoho_id", "service_line"]
@@ -123,8 +123,9 @@ def create_account(data: dict = Body(...), db: Session = Depends(get_db), user=D
 
 @router.put("/accounts/{account_id}")
 def update_account(account_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*W))):
-    a = apply(get_or_404(db, Account, account_id), data, ACCOUNT_LOCAL_FIELDS if zoho_is_source() else ACCOUNT_FIELDS)
-    audit(db, user, "update", "Account", a.id)
+    fields = ACCOUNT_LOCAL_FIELDS if zoho_is_source() else ACCOUNT_FIELDS
+    a = apply(get_or_404(db, Account, account_id), data, fields)
+    audit(db, user, "update", "Account", a.id, {"fields": sorted(k for k in data if k in fields)})
     db.commit()
     return a.to_dict()
 

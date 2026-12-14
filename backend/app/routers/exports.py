@@ -145,6 +145,44 @@ def timesheet_pack_xlsx(sow_id: int, month: str = Query(..., pattern=r"^\d{4}-\d
                  f"{co.client_short(acc)}_Sandhata_{s.client_division or s.number}_{label}.xlsx".replace("/", "-").replace(" ", "_"))
 
 
+# ---------------------------------------------------------------- E09-S07: client confirmation of the timesheet pack
+@router.get("/sows/{sow_id}/timesheet-pack/confirmations")
+def pack_confirmations(sow_id: int, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"), db: Session = Depends(get_db),
+                       user=Depends(require(*PMO_FIN))):
+    from ..services import pack_confirmation as pc
+    return pc.list_dicts(db, get_or_404(db, Sow, sow_id).id, month)
+
+
+@router.post("/sows/{sow_id}/timesheet-pack/send")
+def pack_send(sow_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require("pmo", "finance"))):
+    """Mark the SOW-month's pack Sent to client (date, recipient; the sender is you). reissue=true sends a new version."""
+    import re
+    from ..services import pack_confirmation as pc
+    s = get_or_404(db, Sow, sow_id)
+    month = data.get("month") or ""
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise HTTPException(422, "month (YYYY-MM) is required")
+    p = pc.send(db, s, month, user, data.get("sent_to"), data.get("sent_on"), bool(data.get("reissue")))
+    audit(db, user, "reissued" if p.version > 1 else "sent", "TimesheetPackConfirmation", p.id,
+          {"sow_id": s.id, "month": month, "version": p.version, "sent_on": p.sent_on.isoformat(), "sent_to": p.sent_to})
+    db.commit()
+    return pc.as_dict(db, p)
+
+
+@router.post("/timesheet-pack-confirmations/{pid}/reply")
+def pack_reply(pid: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require("pmo", "finance"))):
+    """The client's reply: Confirmed (confirmed_by, replied_on) or Changes requested (comment)."""
+    from ..models import TimesheetPackConfirmation
+    from ..services import pack_confirmation as pc
+    p = pc.record_reply(db, get_or_404(db, TimesheetPackConfirmation, pid), data.get("status"), data.get("confirmed_by"),
+                        data.get("comment"), data.get("replied_on"))
+    audit(db, user, "reply", "TimesheetPackConfirmation", p.id,
+          {"sow_id": p.sow_id, "month": p.month, "version": p.version, "status": p.status, "confirmed_by": p.confirmed_by,
+           "on": p.confirmed_on.isoformat(), "comment": p.comment})
+    db.commit()
+    return pc.as_dict(db, p)
+
+
 # ---------------------------------------------------------------- invoice details for the register
 @router.put("/invoices/{inv_id}/details")
 def invoice_details(inv_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require("finance"))):

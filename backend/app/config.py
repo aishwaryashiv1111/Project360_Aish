@@ -74,6 +74,8 @@ class Settings:
         self.smtp_user = os.getenv("SMTP_USER", "")
         self.smtp_password = os.getenv("SMTP_PASSWORD", "")
         self.smtp_from = os.getenv("SMTP_FROM", "project360@sandhata.com")
+        # E09-S07: working days (Mon-Fri) a sent timesheet pack may wait for the client's reply before it is an exception
+        self.confirmation_days = int(os.getenv("CONFIRMATION_DAYS", "5"))
         self.app_url = os.getenv("APP_URL", "").rstrip("/")  # used for links in emails
         # C-suite reporting: nightly P&L pull from Zoho Books / Xero, monthly pack emailed on working day N
         self.ledger_sync_hour = int(os.getenv("LEDGER_SYNC_HOUR", "1"))  # local server hour

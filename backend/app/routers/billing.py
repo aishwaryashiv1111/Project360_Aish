@@ -23,6 +23,7 @@ def inv_dict(db: Session, i: Invoice) -> dict:
     d.update(sow_number=s.number, project_code=p.code, project=p.name, account=p.account.name, po_number=po.po_number if po else None,
              allowed_transitions=invoice_service.allowed_transitions(db, i), route=invoice_service.route_for(s),
              steps=invoice_service.ROUTE_STEPS[invoice_service.route_for(s)], default_portal=invoice_service.default_portal(db, i),
+             confirmation_block=invoice_service.confirmation_block(db, i),
              overdue=bool(i.status == "Submitted" and i.due_date and i.due_date < date.today()))
     return d
 
