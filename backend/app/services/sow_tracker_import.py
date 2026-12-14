@@ -366,8 +366,10 @@ def _apply_row(db, s: Sow, p: Project, acc: Account, cell, current: dict, users,
             contract("billing_model", "Time & Material" if s.billing_model in ("Fixed Price", "Milestone") else s.billing_model)
         else:
             notes.append(f"Type '{cell('Type')}' is not Fixed or T&M: type not changed")
-    if other is not None and differs("SOW Value (Other)"):
-        cur = _currency_for(db, s, p, gbp, other)
+    cur = _currency_for(db, s, p, gbp, other) if other is not None else None
+    if other is not None and not cur and s.currency == "GBP" and gbp is not None and r2(s.value or 0) == gbp:
+        pass  # unknown currency already resolved to the GBP value on an earlier upload: nothing to change or report
+    elif other is not None and differs("SOW Value (Other)"):
         if cur:
             contract("currency", cur)
             contract("value", other)
@@ -459,7 +461,8 @@ def _po(db: Session, s: Sow, number: str, issuer: str, changed: set, notes: list
 
 def _initial_status(db: Session, s: Sow, p: Project, cell, user: User, notes: list):
     """A SOW on the tracker is paperwork already under way: Signed once a PO or a Fieldglass approval is recorded,
-    Sent to Client once it has been sent, else Draft. Set directly: no PO request is raised for imported SOWs."""
+    Sent to Client once it has been sent, else Draft. Set directly, without the sow.signed event; a Signed SOW with no PO gets a PO request here, as
+    raise_po_request does on signature, and the project dates are set if empty."""
     has_po = any(_text(cell(k)) for k in ("Client PO", "Intermediary PO"))
     if has_po or s.portal_approved_on or (_text(cell("SOW status")) or "").lower() == "closed":
         to = "Signed"

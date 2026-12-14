@@ -346,6 +346,8 @@ def test_inr_row_and_unknown_currency(c):
     notes = [n["note"] for n in rep["notes"] if n["ref"] == "TST-IMP-051"]
     assert any("currency" in x.lower() for x in notes)
     assert any("amount assumed" in x for x in notes) and any("validity not set" in x for x in notes)
+    again = upload(c, pmo, workbook([inr, odd]), acc).json()  # re-upload is quiet once the GBP value was used
+    assert again["unchanged"] == 2 and again["notes"] == []
 
 
 def test_po_number_on_another_sow_is_reported(c):
