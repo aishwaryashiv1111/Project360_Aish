@@ -43,6 +43,19 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), d
     return user
 
 
+COST_ROLES = ("finance", "management", "pmo")  # who may see day costs, cost totals and margin (admin always)
+COST_FIELDS = ("cost_rate_day", "cost_currency")
+
+
+def can_see_cost(user: User) -> bool:
+    return user.role == "admin" or user.role in COST_ROLES
+
+
+def strip_cost(row: dict, user: User) -> dict:
+    """Remove day-cost fields from a row for users who may not see costs."""
+    return row if can_see_cost(user) else {k: v for k, v in row.items() if k not in COST_FIELDS}
+
+
 def require(*roles: str):
     """Dependency: user must have one of the roles (admin always passes)."""
 
