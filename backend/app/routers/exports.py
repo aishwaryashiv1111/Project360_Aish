@@ -147,7 +147,7 @@ def timesheet_pack_xlsx(sow_id: int, month: str = Query(..., pattern=r"^\d{4}-\d
 
 # ---------------------------------------------------------------- E09-S07: client confirmation of the timesheet pack
 @router.get("/sows/{sow_id}/timesheet-pack/confirmations")
-def pack_confirmations(sow_id: int, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"), db: Session = Depends(get_db),
+def pack_confirmations(sow_id: int, month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"), db: Session = Depends(get_db),
                        user=Depends(require(*PMO_FIN))):
     from ..services import pack_confirmation as pc
     return pc.list_dicts(db, get_or_404(db, Sow, sow_id).id, month)

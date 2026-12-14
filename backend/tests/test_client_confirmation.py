@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.db import SessionLocal
 from app.main import app
-from app.services import exceptions
+from app.models import Account, Invoice, Milestone, Sow, Timesheet, TimesheetPackConfirmation
+from app.services import exceptions, pack_confirmation
 
 TRE = "TRE Domain"  # demo Vodafone SOW: T&M by client work item, Fieldglass route; its 2026-11 pack is seeded as Sent (v1)
 
@@ -26,7 +27,17 @@ def login(c, who):
 
 @pytest.fixture(scope="module")
 def tre(c):
-    return next(s for s in c.get("/api/sows", headers=login(c, "sowlead")).json() if s["title"].startswith(TRE))
+    """The TRE SOW; afterwards the demo data is put back as seeded: only the seeded pack, setting off, Fieldglass route."""
+    sow = next(s for s in c.get("/api/sows", headers=login(c, "sowlead")).json() if s["title"].startswith(TRE))
+    with SessionLocal() as db:
+        seeded = {p.id for p in db.query(TimesheetPackConfirmation)}
+    yield sow
+    with SessionLocal() as db:
+        for p in db.query(TimesheetPackConfirmation).filter(TimesheetPackConfirmation.id.notin_(seeded)):
+            db.delete(p)
+        db.get(Account, sow["account_id"]).invoice_needs_client_confirmation = False
+        db.get(Sow, sow["id"]).procurement_route = "Fieldglass"
+        db.commit()
 
 
 def packs(c, sow, month, who="pmolead"):
@@ -55,58 +66,74 @@ def test_demo_pack_is_sent_and_waiting(c, tre):
 
 
 def test_mark_sent_with_date_sender_and_recipient(c, tre):
-    assert send(c, tre, "2026-10", sent_on="2026-11-03").status_code == 422  # recipient needed
-    assert send(c, tre, "2026-10", who="sales", sent_on="2026-11-03", sent_to="TRE lead").status_code == 403
-    assert send(c, tre, "2026-10", who="cfo", sent_on="2026-11-03", sent_to="TRE lead").status_code == 403
-    r = send(c, tre, "2026-10", sent_on="2026-11-03", sent_to="TRE domain lead (client)")
+    assert send(c, tre, "2026-07", sent_on="2026-08-03").status_code == 422  # recipient needed
+    assert send(c, tre, "2026-07", who="sales", sent_on="2026-08-03", sent_to="TRE lead").status_code == 403
+    assert send(c, tre, "2026-07", who="cfo", sent_on="2026-08-03", sent_to="TRE lead").status_code == 403
+    r = send(c, tre, "2026-07", sent_on="2026-08-03", sent_to="TRE domain lead (client)")
     assert r.status_code == 200, r.text
     p = r.json()
     assert (p["month"], p["version"], p["status"], p["sent_on"], p["sent_to"], p["sent_by"]) == \
-        ("2026-10", 1, "Sent", "2026-11-03", "TRE domain lead (client)", "Anil Kumar")
-    again = send(c, tre, "2026-10", sent_to="TRE lead")
+        ("2026-07", 1, "Sent", "2026-08-03", "TRE domain lead (client)", "Anil Kumar")
+    again = send(c, tre, "2026-07", sent_to="TRE lead")
     assert again.status_code == 409 and "Re-issue" in again.json()["detail"]
-    assert c.get(f"/api/sows/{tre['id']}/timesheet-pack/confirmations?month=2026-10", headers=login(c, "sales")).status_code == 403
-    assert packs(c, tre, "2026-10", who="cfo")[0]["status"] == "Sent"  # management can see it
+    assert c.get(f"/api/sows/{tre['id']}/timesheet-pack/confirmations?month=2026-07", headers=login(c, "sales")).status_code == 403
+    assert packs(c, tre, "2026-07", who="cfo")[0]["status"] == "Sent"  # management can see it
     assert any(a["action"] == "sent" and a["entity_id"] == p["id"] for a in audits(c))
 
 
 # ---- criterion 2: the client's reply; a re-issued pack is a new version and only the latest counts
 def test_reply_changes_requested_then_reissue_then_confirmed(c, tre):
-    send(c, tre, "2026-10", sent_on="2026-11-03", sent_to="TRE domain lead (client)")  # already sent above when run with the file
-    v1 = packs(c, tre, "2026-10")[-1]
+    send(c, tre, "2026-07", sent_on="2026-08-03", sent_to="TRE domain lead (client)")  # already sent above when run with the file
+    v1 = packs(c, tre, "2026-07")[-1]
     assert reply(c, v1, status="Changes requested").status_code == 422  # say what to change
     assert reply(c, v1, status="Maybe", comment="x").status_code == 422
     assert reply(c, v1, who="sales", status="Changes requested", comment="x").status_code == 403
-    r = reply(c, v1, status="Changes requested", comment="Move 2 days from STLVF-2003 to STLVF-2004", replied_on="2026-11-05")
+    r = reply(c, v1, status="Changes requested", comment="Move 2 days from STLVF-2003 to STLVF-2004", replied_on="2026-08-05")
     assert r.status_code == 200, r.text
     assert (r.json()["status"], r.json()["comment"], r.json()["confirmed_on"]) == \
-        ("Changes requested", "Move 2 days from STLVF-2003 to STLVF-2004", "2026-11-05")
+        ("Changes requested", "Move 2 days from STLVF-2003 to STLVF-2004", "2026-08-05")
     assert reply(c, v1, status="Confirmed", confirmed_by="A. Client").status_code == 409  # already answered: re-issue
 
-    r = send(c, tre, "2026-10", reissue=True, sent_on="2026-11-06", sent_to="TRE domain lead (client)")
+    r = send(c, tre, "2026-07", reissue=True, sent_on="2026-08-06", sent_to="TRE domain lead (client)")
     assert r.status_code == 200 and r.json()["version"] == v1["version"] + 1 and r.json()["status"] == "Sent"
-    rows = packs(c, tre, "2026-10")
+    rows = packs(c, tre, "2026-07")
     assert [p["latest"] for p in rows] == [False] * (len(rows) - 1) + [True]
     assert rows[0]["status"] == "Changes requested"  # the old version is kept as it was
     v2 = rows[-1]
     assert reply(c, rows[0], status="Confirmed", confirmed_by="A. Client").status_code == 409  # only the latest version
     assert reply(c, v2, status="Confirmed").status_code == 422  # who confirmed
-    assert reply(c, v2, status="Confirmed", confirmed_by="A. Client", replied_on="2026-11-01").status_code == 422  # before it was sent
-    r = reply(c, v2, who="finance", status="Confirmed", confirmed_by="A. Client", replied_on="2026-11-07")
+    assert reply(c, v2, status="Confirmed", confirmed_by="A. Client", replied_on="2026-08-01").status_code == 422  # before it was sent
+    r = reply(c, v2, who="finance", status="Confirmed", confirmed_by="A. Client", replied_on="2026-08-07")
     assert r.status_code == 200, r.text
-    assert (r.json()["status"], r.json()["confirmed_by"], r.json()["confirmed_on"]) == ("Confirmed", "A. Client", "2026-11-07")
+    assert (r.json()["status"], r.json()["confirmed_by"], r.json()["confirmed_on"]) == ("Confirmed", "A. Client", "2026-08-07")
     assert {a["action"] for a in audits(c) if a["entity_id"] in (v1["id"], v2["id"])} >= {"sent", "reissued", "reply"}
 
 
 # ---- criterion 3: 'Invoice needs client confirmation' holds the month's T&M invoice in Draft until the pack is confirmed
-def _approved_recon(c, acc_id, month):
-    pmo = login(c, "sowlead")
-    rec = next((r for r in c.get("/api/reconciliations", headers=pmo).json() if r["account_id"] == acc_id and r["month"] == month), None)
-    if not rec or rec["status"] != "Approved":
-        rec = c.post("/api/reconciliations/build", json={"account_id": acc_id, "month": month}, headers=pmo).json()
-        for who in ("sowlead", "pmolead", "pmohead"):  # three different people; a comment because of the unmapped job code
-            body = {"comment": "Infra support job code is not billable"} if who == "pmohead" else {}
-            assert c.post(f"/api/reconciliations/{rec['id']}/review", json=body, headers=login(c, who)).status_code == 200
+# TRE 2026-10 is invoiced by no other test (the Vodafone Oct-26 reconciliation is seeded Approved): two approved days are
+# added for the test and removed afterwards, with the invoice, so the demo data stays as seeded.
+OCT = "2026-10"
+
+
+@pytest.fixture
+def tre_october(tre):
+    with SessionLocal() as db:
+        emp_id = db.query(Timesheet.employee_id).filter(Timesheet.sow_id == tre["id"], Timesheet.job_code == "VF-TRE-REL").first()[0]
+        added = [Timesheet(employee_id=emp_id, staff_name="Anil Prakash", emp_code="SAN3001", work_date=date(2026, 10, d), hours=8,
+                           job_code="VF-TRE-REL", approval_status="Approved", sow_id=tre["id"], team="TRE Domain", source="zoho_people",
+                           external_id=f"test-conf-{d}") for d in (5, 6)]
+        db.add_all(added)
+        db.commit()
+        ids = [t.id for t in added]
+    yield
+    with SessionLocal() as db:
+        for i in db.query(Invoice).filter(Invoice.sow_id == tre["id"], Invoice.period == OCT, Invoice.kind == "Monthly"):
+            db.delete(i)
+        for t in db.query(Timesheet).filter(Timesheet.id.in_(ids)):
+            db.delete(t)
+        ms = db.query(Milestone).filter(Milestone.sow_id == tre["id"], Milestone.name == "October 2026").one()
+        ms.status = "Planned"  # as seeded
+        db.commit()
 
 
 def _setting(c, acc_id, on):
@@ -114,13 +141,17 @@ def _setting(c, acc_id, on):
     assert r.status_code == 200 and r.json()["invoice_needs_client_confirmation"] is on
 
 
-def test_invoice_waits_for_client_confirmation(c, tre):
+def _route(c, sow, route):
+    assert c.put(f"/api/sows/{sow['id']}/tracker", json={"procurement_route": route}, headers=login(c, "sowlead")).status_code == 200
+
+
+def test_invoice_waits_for_client_confirmation(c, tre, tre_october):
     fin = login(c, "finance")
     acc_id = tre["account_id"]
-    _approved_recon(c, acc_id, "2026-11")
-    r = c.post("/api/invoices/monthly", json={"sow_id": tre["id"], "month": "2026-11"}, headers=fin)  # drafting is never blocked
+    r = c.post("/api/invoices/monthly", json={"sow_id": tre["id"], "month": OCT}, headers=fin)  # drafting is never held
     assert r.status_code == 200, r.text
     inv = r.json()
+    assert inv["subtotal"] == 920  # 2 days x 460, money unchanged by this story
     get = lambda: c.get(f"/api/invoices/{inv['id']}", headers=fin).json()  # noqa: E731
     move = lambda to, **b: c.post(f"/api/invoices/{inv['id']}/transition", json={"to": to, **b}, headers=fin)  # noqa: E731
     try:
@@ -128,33 +159,88 @@ def test_invoice_waits_for_client_confirmation(c, tre):
         _setting(c, acc_id, True)
         d = get()
         assert "Milestone Submitted" not in d["allowed_transitions"] and "Cancelled" in d["allowed_transitions"]
-        assert "2026-11" in d["confirmation_block"] and "v1" in d["confirmation_block"] and "Sent" in d["confirmation_block"]
+        assert OCT in d["confirmation_block"] and "not been sent" in d["confirmation_block"]
         r = move("Milestone Submitted", fieldglass_ref="FG-MS-CONF-1")
-        assert r.status_code == 400 and "client" in r.json()["detail"].lower() and "confirm" in r.json()["detail"].lower()
+        assert r.status_code == 400 and "client must confirm" in r.json()["detail"]
         assert get()["status"] == "Draft"
         r = c.post(f"/api/invoices/{inv['id']}/post-accounting", headers=fin)  # no legal invoice in Books / Xero either
         assert r.status_code == 400 and "confirm" in r.json()["detail"] and not get()["accounting_id"]
 
-        v1 = packs(c, tre, "2026-11")[-1]
+        v1 = send(c, tre, OCT, sent_to="TRE domain lead (client)").json()
+        assert "v1" in get()["confirmation_block"] and "Sent" in get()["confirmation_block"]
+        for route in ("Ariba", "Email"):  # routes that go straight to Submitted are held the same way
+            _route(c, tre, route)
+            assert "Submitted" not in get()["allowed_transitions"]
+            r = move("Submitted", portal_ref="REF-CONF-1")
+            assert r.status_code == 400 and "client must confirm" in r.json()["detail"]
+        _route(c, tre, "Fieldglass")
+
         assert reply(c, v1, status="Confirmed", confirmed_by="TRE domain lead (client)").status_code == 200
         assert get()["confirmation_block"] is None
-        assert send(c, tre, "2026-11", reissue=True, sent_to="TRE domain lead (client)").json()["version"] == 2  # re-issued: v1 no longer counts
+        assert send(c, tre, OCT, reissue=True, sent_to="TRE domain lead (client)").json()["version"] == 2  # re-issued: v1 no longer counts
         assert "v2" in get()["confirmation_block"]
         assert move("Milestone Submitted", fieldglass_ref="FG-MS-CONF-1").status_code == 400
-        reply(c, packs(c, tre, "2026-11")[-1], status="Confirmed", confirmed_by="TRE domain lead (client)")
+        reply(c, packs(c, tre, OCT)[-1], status="Confirmed", confirmed_by="TRE domain lead (client)")
         r = move("Milestone Submitted", fieldglass_ref="FG-MS-CONF-1")
         assert r.status_code == 200, r.text
+
+        # decision on review: no re-issue while the month's invoice is past Draft
+        r = send(c, tre, OCT, reissue=True, sent_to="TRE domain lead (client)")
+        assert r.status_code == 409 and r.json()["detail"].startswith(f"The {OCT} invoice ") and "is already Milestone Submitted" in r.json()["detail"] \
+            and "move it back to Draft or cancel it before re-issuing the pack" in r.json()["detail"]
         assert move("Draft").status_code == 200  # back to Draft is not held up
-    finally:  # leave the demo data as it was for the other test files (they invoice TRE 2026-11 themselves)
-        if get()["status"] != "Draft":
-            move("Draft")
+        assert send(c, tre, OCT, reissue=True, sent_to="TRE domain lead (client)").status_code == 200
         assert move("Cancelled").status_code == 200
+        assert send(c, tre, OCT, reissue=True, sent_to="TRE domain lead (client)").status_code == 200  # a cancelled invoice does not count
+    finally:
+        _route(c, tre, "Fieldglass")
         _setting(c, acc_id, False)
+
+
+def test_only_monthly_draft_invoices_are_held(tre):
+    with SessionLocal() as db:
+        acc = db.get(Account, tre["account_id"])
+        acc.invoice_needs_client_confirmation = True
+        db.flush()
+        try:
+            for kind in ("Milestone", "History"):
+                assert pack_confirmation.invoice_block(db, Invoice(sow_id=tre["id"], kind=kind, status="Draft", period=OCT)) is None
+            assert pack_confirmation.invoice_block(db, Invoice(sow_id=tre["id"], kind="Monthly", status="Draft", period=OCT))
+            assert pack_confirmation.invoice_block(db, Invoice(sow_id=tre["id"], kind="Monthly", status="GRN Approved", period=OCT)) is None
+        finally:
+            db.rollback()
 
 
 def test_setting_is_off_by_default_and_listed_on_accounts(c, tre):
     acc = next(a for a in c.get("/api/crm/accounts", headers=login(c, "pmolead")).json() if a["id"] == tre["account_id"])
     assert acc["invoice_needs_client_confirmation"] in (None, False)
+
+
+def test_setting_editable_with_zoho_crm_as_source_and_audited(c, tre):
+    pmo = login(c, "pmolead")
+    name = next(a for a in c.get("/api/crm/accounts", headers=pmo).json() if a["id"] == tre["account_id"])["name"]
+    old = settings.crm_source
+    settings.crm_source = "zoho_crm"
+    try:
+        r = c.put(f"/api/crm/accounts/{tre['account_id']}", json={"name": "Renamed here", "invoice_needs_client_confirmation": True}, headers=pmo)
+        assert r.status_code == 200 and r.json()["name"] == name and r.json()["invoice_needs_client_confirmation"] is True
+    finally:
+        settings.crm_source = old
+        _setting(c, tre["account_id"], False)
+    on, off = [a["detail"]["changes"] for a in audits(c, "Account") if a["entity_id"] == tre["account_id"]][1::-1]  # oldest first
+    assert on == {"invoice_needs_client_confirmation": {"from": False, "to": True}}  # old -> new; the name was not changed
+    assert off == {"invoice_needs_client_confirmation": {"from": True, "to": False}}
+
+
+# ---- dates in the future are refused (a future sent date would hide the exception)
+def test_future_dates_are_refused(c, tre):
+    future = date.fromordinal(date.today().toordinal() + 1).isoformat()
+    r = send(c, tre, "2026-06", sent_on=future, sent_to="TRE domain lead (client)")
+    assert r.status_code == 422 and "future" in r.json()["detail"]
+    p = send(c, tre, "2026-06", sent_to="TRE domain lead (client)").json()
+    r = reply(c, p, status="Confirmed", confirmed_by="A. Client", replied_on=future)
+    assert r.status_code == 422 and "future" in r.json()["detail"]
+    assert c.get(f"/api/sows/{tre['id']}/timesheet-pack/confirmations?month=2026-13", headers=login(c, "pmolead")).status_code == 422
 
 
 # ---- criterion 4: packs sent and not confirmed after the agreed days are exceptions
@@ -165,6 +251,9 @@ def _pack_exceptions(today):
 
 def test_unconfirmed_pack_is_an_exception_after_the_agreed_days(c, tre):
     assert settings.confirmation_days == 5
+    assert pack_confirmation.working_days_between(date(2026, 10, 2), date(2026, 10, 5)) == 1  # Friday to Monday
+    assert pack_confirmation.working_days_between(date(2026, 10, 2), date(2026, 10, 9)) == 5  # a week, over a weekend
+    assert pack_confirmation.working_days_between(date(2026, 10, 2), date(2026, 10, 4)) == 0
     r = send(c, tre, "2026-09", sent_on="2026-10-01", sent_to="TRE domain lead (client)")  # Thursday
     assert r.status_code == 200, r.text
     mine = lambda today: [x for x in _pack_exceptions(today) if x["sow_id"] == tre["id"] and x["month"] == "2026-09"]  # noqa: E731
