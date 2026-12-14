@@ -129,6 +129,8 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
 def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
     """Send the validated invoice to Zoho Books / Xero; the accounting system issues the legal invoice number."""
     from ..integrations import accounting
+    if inv.kind == "History":
+        raise HTTPException(400, "Imported from the invoice tracker: history invoices are never posted to Books / Xero")
     if inv.accounting_id:
         raise HTTPException(400, f"Already posted to {accounting.SYSTEMS.get(inv.accounting_system, inv.accounting_system)} as {inv.accounting_number}")
     if inv.status not in ("Draft", "GRN Approved", "Milestone Submitted"):

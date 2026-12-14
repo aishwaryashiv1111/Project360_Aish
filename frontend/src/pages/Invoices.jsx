@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, fmt, lastMonth } from '../api'
 import { Badge, Flow, FormModal, Kpi, Modal, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
-import { InvoiceRegisterButton } from '../components/ClientOutputs'
+import { InvoiceRegisterButton, InvoiceTrackerImport } from '../components/ClientOutputs'
 
 const INV_FLOW = ['Draft', 'Milestone Submitted', 'GRN Approved', 'Submitted', 'Paid']
 const ACC = { zoho_books: 'Zoho Books', xero: 'Xero' }
@@ -28,6 +28,7 @@ export default function Invoices() {
       <div className="page-head"><div><h1>Invoicing</h1>
         <p>Milestone invoices when a milestone is completed; month-end T&amp;M invoices from the approved reconciliation. Each is checked against the PO, then posted to Zoho Books (India) or Xero (UK), which issue the legal invoice.</p></div>
         <div className="row">{['finance', 'management', 'admin'].includes(user.role) && <InvoiceRegisterButton />}
+        {['finance', 'admin'].includes(user.role) && <InvoiceTrackerImport onDone={refresh} />}
         {['finance', 'admin'].includes(user.role) && <button onClick={async () => { const r = await act(() => api.post('/integrations/accounting/sync-payments')); toast(`Payments (${r.mode}): ${r.checked} checked, ${r.marked_paid} marked paid${r.errors ? `, ${r.errors} errors` : ''}`); refresh() }}>Sync payments from Books / Xero</button>}</div>
       </div>
       <div className="grid g4" style={{ marginBottom: 16 }}>
