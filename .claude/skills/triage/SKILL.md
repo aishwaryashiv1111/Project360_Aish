@@ -14,3 +14,8 @@ Turn this request into one or more Project 360 stories: $ARGUMENTS
 3. Show the draft to the developer. Only after they agree, create it with
    `gh issue create --title ... --body ... --label "story,module:<m>" --milestone "<release>"`.
 4. Report the issue numbers.
+
+For bugs raised by testers (issues labelled `bug`): check the steps against the story's acceptance criteria.
+If it is a real failure, add the module label, comment with the likely cause and the test that should catch it,
+and suggest labelling it `agent:implement`. If it asks for new behaviour, say so and draft a story instead.
+If it cannot be reproduced with the steps given, ask the tester for the sample file or a screenshot.

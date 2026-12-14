@@ -1,0 +1,42 @@
+name: Bug
+description: Something that does not work as the story's acceptance criteria say. Raised by testers; the agents fix it.
+labels: ["bug"]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: Story or pull request
+      placeholder: "#12 or PR #34"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use the demo data or an anonymised sample file (attach it). Never real client or employee data.
+      placeholder: |
+        1. Sign in as pmohead
+        2. Timesheets > Upload CTR > choose sample_ctr.xlsx
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected (which acceptance criterion)
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Add a screenshot if it helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options: ["Blocker: wrong money figure or cannot continue", "Major: a criterion fails", "Minor: wording, layout"]
+    validations:
+      required: true

@@ -5,7 +5,9 @@ Counts from git (always) and from GitHub pull requests (with --github, needs the
   - commits, and those written by or with Claude (author claude[bot] or a `Co-Authored-By: Claude` trailer)
   - lines changed, test lines added, test functions in the suite
   - pull requests merged, those opened by the agent (branch claude/* or label agent:implement),
-    median hours from opened to merged, and Claude review / agent comments on them
+    median hours from opened to merged, Claude review / agent comments on them, and those approved
+    by a person other than the author (the tester)
+  - bugs raised (issues labelled bug), bugs fixed, median hours from raised to fixed
 
 Usage: python scripts/agentic_metrics.py --since 2026-12-14 [--until 2027-03-05] [--github] [--out report.md]
 """
@@ -74,7 +76,20 @@ def gh_stats(since: str, until: str | None) -> dict:
         detail = json.loads(run("gh", "pr", "view", str(pr["number"]), "--json", "comments,reviews"))
         claude_comments += sum("claude" in (c.get("author") or {}).get("login", "").lower()
                                for c in detail.get("comments", []) + detail.get("reviews", []))
-    return {"prs_merged": len(prs), "agent_prs": agent_prs,
+    human_approved = 0
+    for pr in prs:
+        detail = json.loads(run("gh", "pr", "view", str(pr["number"]), "--json", "reviews"))
+        approvers = {(r.get("author") or {}).get("login", "") for r in detail.get("reviews", []) if r.get("state") == "APPROVED"}
+        human_approved += any(a and "claude" not in a.lower() and a != pr["author"]["login"] for a in approvers)
+    bugs = json.loads(run("gh", "issue", "list", "--state", "all", "--label", "bug", "--limit", "500",
+                          "--search", f"created:>={since}" + (f" created:<={until}" if until else ""),
+                          "--json", "number,createdAt,closedAt"))
+    fix_hours = [(datetime.fromisoformat(b["closedAt"].replace("Z", "+00:00"))
+                  - datetime.fromisoformat(b["createdAt"].replace("Z", "+00:00"))).total_seconds() / 3600
+                 for b in bugs if b.get("closedAt")]
+    return {"prs_merged": len(prs), "agent_prs": agent_prs, "human_approved": human_approved,
+            "bugs_raised": len(bugs), "bugs_closed": len(fix_hours),
+            "median_hours_to_fix": round(statistics.median(fix_hours), 1) if fix_hours else None,
             "median_hours_to_merge": round(statistics.median(hours), 1) if hours else None,
             "claude_review_comments": claude_comments}
 
@@ -98,10 +113,14 @@ def report(since: str, until: str | None, g: dict, h: dict | None) -> str:
             ("Opened by the delivery agent", f'{h["agent_prs"]} ({pct(h["agent_prs"], h["prs_merged"])})'),
             ("Median hours from opened to merged", h["median_hours_to_merge"]),
             ("Claude review and agent comments", h["claude_review_comments"]),
+            ("Approved by a tester or another person", f'{h["human_approved"]} ({pct(h["human_approved"], h["prs_merged"])})'),
+            ("Bugs raised by testers", h["bugs_raised"]),
+            ("Bugs fixed", h["bugs_closed"]),
+            ("Median hours from bug raised to fixed", h["median_hours_to_fix"]),
         ]
     out = [f"# Agentic delivery metrics: {since} to {until or 'today'}", "", "| Measure | Value |", "| --- | --- |"]
     out += [f"| {k} | {v} |" for k, v in rows]
-    out += ["", "Agents cannot approve or merge pull requests: branch protection requires one human approval on every change."]
+    out += ["", "Agents cannot approve or merge pull requests: every change needs a tester's approval before it merges."]
     return "\n".join(out) + "\n"
 
 

@@ -8,6 +8,17 @@ Closes #
 | --- | --- |
 |  |  |
 
+## How to test it
+
+Steps for the tester, using the demo data (`bash scripts/start-dev.sh` in a Codespace on this branch):
+
+1.
+
+## Tested by
+
+- [ ] Tester: @ ... ran the steps above and each acceptance criterion by hand, and approved this pull request.
+      Bugs found are raised with the Bug template and linked here.
+
 ## Checklist
 
 - [ ] Backend tests pass (`cd backend && python -m pytest -q`)

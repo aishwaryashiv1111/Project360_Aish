@@ -13,7 +13,7 @@ Read the issue (`gh issue view <n>`), CLAUDE.md and the code the story touches. 
    code or each other, and say what question to ask the business owner.
 2. **Files to change** — grouped by module, using the module table in CLAUDE.md. Mark shared files
    (models.py, seed.py, db.py, config.py, App.jsx, api.js, ui.jsx) and say why each is needed.
-3. **Database** — new nullable columns or tables only. Anything else is a blocker for the tech lead.
+3. **Database** — new nullable columns or tables only. Anything else is a blocker: stop and ask the developer.
 4. **Contracts** — any API shape another module relies on, written out as JSON.
 5. **Tests** — one line per acceptance criterion: test name and what it asserts.
 6. **Risks** — money, access control, Zoho CRM read-only, mock mode, real data.
