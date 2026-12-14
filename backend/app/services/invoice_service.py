@@ -206,7 +206,25 @@ def sync_payments(db: Session) -> dict:
     return {"checked": checked, "marked_paid": paid, "errors": errors, "at": datetime.utcnow().isoformat()}
 
 
-def _portal(inv: Invoice, route: str | None, portal_name: str | None, portal_ref: str | None, ariba_ref: str | None) -> tuple:
+def account_portal(db: Session, sow: Sow | None) -> str | None:
+    """The invoice portal named in the account's procurement system, e.g. 'SAP Fieldglass (SOW, GRN) + SAP Ariba (PO, invoice)'."""
+    proj = db.get(Project, sow.project_id) if sow else None
+    text = ((proj.account.procurement_system if proj and proj.account else None) or "").lower()
+    found = [p for p in PORTALS if p.lower() in text]
+    return found[0] if len(found) == 1 else None  # both or neither: no default
+
+
+def default_portal(db: Session, inv: Invoice) -> str | None:
+    """The portal the Submit form starts with: the route's own portal, else (Fieldglass or no route) the account's."""
+    sow = db.get(Sow, inv.sow_id)
+    route = route_for(sow)
+    if route in PORTALS or route == "Email":
+        return route
+    return account_portal(db, sow)
+
+
+def _portal(db: Session, inv: Invoice, route: str | None, portal_name: str | None, portal_ref: str | None,
+            ariba_ref: str | None) -> tuple:
     """(portal name, reference) for an invoice being submitted."""
     portal_name = (portal_name or "").strip() or None
     ref = (portal_ref or "").strip() or (ariba_ref or "").strip() or None
@@ -218,8 +236,11 @@ def _portal(inv: Invoice, route: str | None, portal_name: str | None, portal_ref
         name = route
     elif route == "Email":
         name = portal_name or "Email"
-    else:  # Fieldglass, or no route yet: the invoice goes to Ariba or Oracle if named (an Ariba reference means Ariba)
-        name = portal_name or ("Ariba" if (ariba_ref or inv.ariba_ref) else ("Fieldglass" if route else None))
+    else:  # Fieldglass, or no route yet: the portal named, else an Ariba reference, else the account's invoice portal
+        name = portal_name or ("Ariba" if (ariba_ref or inv.ariba_ref) else account_portal(db, db.get(Sow, inv.sow_id)))
+        if not name and ref:  # a reference with no portal would leave the register's Portal blank
+            choices = "Ariba or Oracle" if route == "Fieldglass" else "Ariba, Oracle or Email"
+            raise HTTPException(400, f"Say which portal the invoice was uploaded to ({choices})")
     if name == "Ariba":
         ref = ref or inv.portal_ref or inv.ariba_ref
     elif name in PORTALS:
@@ -243,7 +264,7 @@ def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=No
             raise HTTPException(400, "Fieldglass milestone reference required")
         inv.fieldglass_ref = fieldglass_ref or inv.fieldglass_ref
     if to == "Submitted":
-        inv.portal_name, inv.portal_ref = _portal(inv, route_for(db.get(Sow, inv.sow_id)), portal_name, portal_ref, ariba_ref)
+        inv.portal_name, inv.portal_ref = _portal(db, inv, route_for(db.get(Sow, inv.sow_id)), portal_name, portal_ref, ariba_ref)
         inv.ariba_ref = inv.portal_ref if inv.portal_name == "Ariba" else (ariba_ref or inv.ariba_ref)
         if not inv.number:  # client-specific numbering (e.g. VF2026113001); Books / Xero then use this number
             from .client_outputs import client_invoice_number

@@ -7,13 +7,16 @@ const INV_FLOW = ['Draft', 'Milestone Submitted', 'GRN Approved', 'Submitted', '
 const ACC = { zoho_books: 'Zoho Books', xero: 'Xero' }
 const PORTALS = ['Ariba', 'Oracle']
 
-// The fields asked for when submitting: the procurement route decides whether a portal reference is needed (#31)
+// The fields asked for when submitting: the procurement route decides whether a portal reference is needed (#31).
+// On a Fieldglass SOW (or one with no route) the invoice portal starts as the account's (e.g. Ariba for Vodafone).
 function submitFields(route) {
   if (PORTALS.includes(route)) return [{ k: 'portal_ref', label: `${route} invoice reference`, required: true, full: true, help: 'An invoice number is assigned now' }]
   if (route === 'Email') return [{ k: 'portal_ref', label: 'Reference (optional)', full: true, help: 'Sent to the client by email. An invoice number is assigned now' }]
-  return [{ k: 'portal_name', label: 'Invoice portal', type: 'select', placeholder: route === 'Fieldglass' ? 'Fieldglass' : 'None',
-    options: [...PORTALS, 'Email'].map((x) => ({ v: x, l: x })) },
-    { k: 'portal_ref', label: 'Portal invoice reference', help: 'Needed for Ariba or Oracle. An invoice number is assigned now' }]
+  return [{ k: 'portal_name', label: 'Invoice uploaded to', type: 'select', placeholder: 'Not uploaded to a portal',
+    options: [...PORTALS, 'Fieldglass', ...(route ? [] : ['Email'])].map((x) => ({ v: x, l: x })) },
+    { k: 'portal_ref', label: 'Portal invoice reference', type: 'custom', render: ({ value, onChange, values }) => <>
+      <input value={value ?? ''} required={PORTALS.includes(values.portal_name)} onChange={(e) => onChange(e.target.value)} />
+      <span className="muted small" style={{ fontWeight: 400 }}>{PORTALS.includes(values.portal_name) ? `Required for ${values.portal_name}. ` : ''}An invoice number is assigned now</span></> }]
 }
 
 export default function Invoices() {
@@ -132,6 +135,7 @@ function InvoiceModal({ id, onClose }) {
         onSubmit={async (v) => { await act(() => api.post(`/invoices/${id}/write-off`, v), 'Write-off sent for approval'); setStep(null) }} />}
       {step === 'details' && <DetailsForm i={i} onClose={() => { setStep(null); reload() }} />}
       {step && step !== 'write-off' && step !== 'details' && <FormModal title={step} submitLabel="Confirm" onClose={() => setStep(null)}
+        initial={step === 'Submitted' && !i.route?.match(/^(Ariba|Oracle|Email)$/) && i.default_portal ? { portal_name: i.default_portal } : {}}
         fields={step === 'Milestone Submitted' ? [{ k: 'fieldglass_ref', label: 'Fieldglass milestone / GRN request reference', required: true, full: true }]
           : step === 'Submitted' ? submitFields(i.route)
           : step === 'Paid' ? [{ k: 'paid_date', label: 'Payment date', type: 'date' }] : [{ k: 'note', label: 'Confirm', full: true, placeholder: 'Optional note' }]}

@@ -88,7 +88,8 @@ def test_capped_monthly_invoice_and_client_number(c):
     # TRE's procurement route is Fieldglass: milestone and GRN come before the invoice is submitted (#31)
     for step, body in [("Milestone Submitted", {"fieldglass_ref": "FG-MS-TRE-202611"}), ("GRN Approved", {})]:
         assert c.post(f"/api/invoices/{inv['id']}/transition", json={"to": step, **body}, headers=fin).status_code == 200
-    sub = c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Submitted"}, headers=fin).json()
+    # ... and Vodafone's invoice portal is Ariba (account procurement system), so its reference is needed (#31)
+    sub = c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Submitted", "portal_ref": "ARIBA-INV-TRE-202611"}, headers=fin).json()
     assert sub["number"] == "VF2026113001"
 
 

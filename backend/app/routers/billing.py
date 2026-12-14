@@ -22,7 +22,7 @@ def inv_dict(db: Session, i: Invoice) -> dict:
     d = i.to_dict()
     d.update(sow_number=s.number, project_code=p.code, project=p.name, account=p.account.name, po_number=po.po_number if po else None,
              allowed_transitions=invoice_service.allowed_transitions(db, i), route=invoice_service.route_for(s),
-             steps=invoice_service.ROUTE_STEPS[invoice_service.route_for(s)],
+             steps=invoice_service.ROUTE_STEPS[invoice_service.route_for(s)], default_portal=invoice_service.default_portal(db, i),
              overdue=bool(i.status == "Submitted" and i.due_date and i.due_date < date.today()))
     return d
 
@@ -102,7 +102,7 @@ body{{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;color:#222}}
 td,th{{border-bottom:1px solid #ddd;padding:8px;font-size:13px;text-align:left}} .r{{text-align:right}}</style></head><body>
 <h2>{html.escape(e.name if e else '')}</h2><h1>{'TAX INVOICE ' + i.number if i.number else 'DRAFT INVOICE'}</h1>
 <p><b>Bill to:</b> {html.escape(acc.name)}<br><b>SOW:</b> {d['sow_number']} &nbsp; <b>PO:</b> {d['po_number'] or '—'} &nbsp; <b>Period:</b> {i.period or '—'}<br>
-<b>Issue date:</b> {i.issue_date or '—'} &nbsp; <b>Due:</b> {i.due_date or '—'}<br><b>Fieldglass:</b> {i.fieldglass_ref or '—'} &nbsp; <b>Ariba:</b> {i.ariba_ref or '—'}{f" &nbsp; <b>{html.escape(i.portal_name)}:</b> {html.escape(i.portal_ref or '—')}" if i.portal_name and i.portal_name != 'Ariba' else ''}</p>
+<b>Issue date:</b> {i.issue_date or '—'} &nbsp; <b>Due:</b> {i.due_date or '—'}<br><b>Fieldglass:</b> {i.fieldglass_ref or '—'} {f" &nbsp; <b>Ariba:</b> {html.escape(i.ariba_ref)}" if i.ariba_ref else ''}{f" &nbsp; <b>{html.escape(i.portal_name)}:</b> {html.escape(i.portal_ref or '—')}" if i.portal_name and i.portal_name != 'Ariba' else ''}</p>
 <table><tr><th>Description</th><th class=r>Qty</th><th class=r>Rate</th><th class=r>Amount ({i.currency})</th></tr>{rows}
 <tr><td colspan=3 class=r>Subtotal</td><td class=r>{i.subtotal:,.2f}</td></tr>
 <tr><td colspan=3 class=r>{i.tax_name or 'Tax'} @ {i.tax_rate:g}%</td><td class=r>{i.tax:,.2f}</td></tr>
