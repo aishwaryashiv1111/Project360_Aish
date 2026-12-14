@@ -53,11 +53,69 @@ def job_codes(db: Session = Depends(get_db), user=Depends(current_user)):
             for m in db.query(JobCodeMap).order_by(JobCodeMap.job_code)]
 
 
-jobcode_crud = crud_router(JobCodeMap, "/job-codes", ["job_code", "sow_id", "team", "client_code", "budget_group", "description", "comments",
-                                                   "client_lead", "wbs", "cost_centre", "auc", "item_status", "bill_rate_day",
-                                                   "project_name", "account_id"],
-                           PMO, ("job_code", "sow_id"))
-jobcode_crud.routes = [r for r in jobcode_crud.routes if not (getattr(r, "methods", None) == {"GET"})]
+JOBCODE_FIELDS = ["sow_id", "team", "client_code", "budget_group", "description", "comments", "client_lead", "wbs", "cost_centre",
+                  "auc", "item_status", "bill_rate_day", "project_name"]
+jobcode_crud = crud_router(JobCodeMap, "/job-codes", JOBCODE_FIELDS, PMO, ("sow_id",))
+# the list above (with SOW and account) and the create / update below replace the generic ones; delete stays generic
+jobcode_crud.routes = [r for r in jobcode_crud.routes if getattr(r, "methods", None) == {"DELETE"}]
+
+
+def _save_job_code(db: Session, m: JobCodeMap, data: dict, user, action: str) -> dict:
+    """Create or edit one mapping by hand. 'job_name' (or 'job_code') is the job as in Zoho; project_name and account_id
+    (the client) narrow it for a generic job. The stored job_code is the job, or 'job | project | client' when scoped."""
+    from .crud import apply
+    job = str(data.get("job_name") or data.get("job_code") or (jcm.match_job(m) if m.id else "") or "").strip()
+    if not job:
+        raise HTTPException(422, "Missing: job")
+    if len(job) > jcm.JOB_LEN:
+        raise HTTPException(422, f"The job is longer than {jcm.JOB_LEN} characters")
+    apply(m, data, JOBCODE_FIELDS)
+    if data.get("bill_rate_day") not in (None, ""):
+        try:
+            m.bill_rate_day = r2(float(data["bill_rate_day"]))
+        except (TypeError, ValueError):
+            raise HTTPException(422, "The day rate must be a number")
+    sow = db.get(Sow, m.sow_id) if m.sow_id else None
+    if not sow:
+        raise HTTPException(422, "Choose the SOW")
+    from ..models import Project
+    proj = db.get(Project, sow.project_id)
+    sow_acc = proj.account_id if proj else None
+    client_id = data.get("account_id", m.account_id if m.client_name else None) or None
+    client = db.get(Account, int(client_id)) if client_id else None
+    if client_id and not client:
+        raise HTTPException(422, "Choose the client account")
+    if client and sow_acc and client.id != sow_acc:
+        raise HTTPException(422, f"SOW {sow.number} is for {db.get(Account, sow_acc).name}, not {client.name}")
+    m.job_name, m.project_name = job, (m.project_name or "").strip() or None
+    m.client_name, m.account_id = (client.name if client else None), (client.id if client else sow_acc)
+    others = [o for o in db.query(JobCodeMap) if o.id != m.id]
+    clash = next((o for o in others if jcm.scope_key(o) == jcm.scope_key(m)), None)
+    if clash:
+        raise HTTPException(409, f"'{clash.job_code}' already maps this job" + (" for this project and client" if
+                                                                                 (m.project_name or m.client_name) else ""))
+    taken = {o.job_code for o in others}
+    wanted = jcm._key_for(job, m.project_name or "", m.client_name or "")
+    if m.job_code != wanted:
+        m.job_code = jcm.code_for(job, m.project_name, m.client_name, taken)
+    if not m.id:
+        db.add(m)
+    db.flush()
+    audit(db, user, action, "JobCodeMap", m.id, {k: str(v) for k, v in data.items()})
+    db.commit()
+    sow_number = sow.number
+    acc = db.get(Account, m.account_id) if m.account_id else None
+    return {**m.to_dict(), "sow_number": sow_number, "account": acc.name if acc else None}
+
+
+@router.post("/job-codes")
+def create_job_code(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    return _save_job_code(db, JobCodeMap(), data, user, "create")
+
+
+@router.put("/job-codes/{map_id}")
+def update_job_code(map_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    return _save_job_code(db, get_or_404(db, JobCodeMap, map_id), data, user, "update")
 
 
 @router.post("/job-codes/upload")
@@ -113,6 +171,9 @@ def _check_alias(db: Session, data: dict, own_id: int | None = None) -> tuple[st
         account_id = None
     if not account_id or not db.get(Account, account_id):
         raise HTTPException(422, "Choose the account")
+    named = next((a for a in db.query(Account) if jcm.norm(a.name) == jcm.norm(alias) and a.id != account_id), None)
+    if named:
+        raise HTTPException(409, f"'{alias}' is the account {named.name}; it cannot be a client name for another account")
     clash = next((a for a in db.query(ClientAlias) if jcm.norm(a.alias) == jcm.norm(alias) and a.id != own_id), None)
     if clash:
         raise HTTPException(409, f"'{clash.alias}' is already a client name for {db.get(Account, clash.account_id).name}")

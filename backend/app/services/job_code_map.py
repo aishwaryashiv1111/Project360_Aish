@@ -30,15 +30,22 @@ def match_job(m: JobCodeMap) -> str:
     return m.job_name or m.job_code
 
 
+def scope_key(m: JobCodeMap) -> tuple:
+    """What identifies a map row: job (any spacing or case), project, and the client only when one was given."""
+    return norm(match_job(m)), norm(m.project_name), m.account_id if m.client_name else None
+
+
 class Matcher:
     """Built once per request from the map and the aliases; match() is then a dictionary lookup."""
 
     def __init__(self, db: Session):
         self.accounts = {}
-        for a in db.query(Account):
-            self.accounts.setdefault(norm(a.name), a.id)
         for al in db.query(ClientAlias):
             self.accounts[norm(al.alias)] = al.account_id
+        for a in db.query(Account):  # an account's own name always wins over an alias
+            self.accounts[norm(a.name)] = a.id
+        proj_acc = {p.id: p.account_id for p in db.query(Project)}
+        self.sow_account = {s.id: proj_acc.get(s.project_id) for s in db.query(Sow)}
         self.by_job = defaultdict(list)
         for m in db.query(JobCodeMap).order_by(JobCodeMap.id):
             self.by_job[norm(match_job(m))].append(m)
@@ -46,22 +53,42 @@ class Matcher:
     def account_for(self, client_name) -> int | None:
         return self.accounts.get(norm(client_name)) if norm(client_name) else None
 
-    def match(self, job_code, project=None, client_name=None) -> JobCodeMap | None:
-        best, best_score = None, -1
+    def resolve(self, job_code, project=None, client_name=None) -> tuple[JobCodeMap | None, str | None]:
+        """(the matching row, None) or (None, why not). A row never matches a line whose client is another account
+        than the row's SOW; a row with a client only matches lines of that client; with a project, that project.
+        The most specific row wins; equally specific rows are ambiguous."""
+        line_acc = self.account_for(client_name)
+        found = []
         for m in self.by_job.get(norm(job_code), []) if norm(job_code) else []:
+            row_acc = m.account_id or self.sow_account.get(m.sow_id)
+            if line_acc and row_acc and row_acc != line_acc:
+                continue
+            if m.client_name and (not line_acc or m.account_id != line_acc):
+                continue
             if m.project_name and norm(m.project_name) != norm(project):
                 continue
-            if m.account_id and m.account_id != self.account_for(client_name):
-                continue
-            score = 2 * bool(m.project_name) + bool(m.account_id)
-            if score > best_score:
-                best, best_score = m, score
-        return best
+            found.append((bool(m.project_name) + bool(m.client_name), m))
+        if not found:
+            return None, "no mapping"
+        top = max(score for score, _ in found)
+        best = [m for score, m in found if score == top]
+        if len(best) > 1:
+            return None, "ambiguous: " + ", ".join(m.job_code for m in best)
+        return best[0], None
+
+    def match(self, job_code, project=None, client_name=None) -> JobCodeMap | None:
+        return self.resolve(job_code, project, client_name)[0]
+
+    def _args(self, r):
+        get = r.get if isinstance(r, dict) else lambda k: getattr(r, k, None)
+        return get("job_code"), get("project_description"), get("client_name")
 
     def match_line(self, r) -> JobCodeMap | None:
         """r: a parsed row (dict) or a Timesheet."""
-        get = r.get if isinstance(r, dict) else lambda k: getattr(r, k, None)
-        return self.match(get("job_code"), get("project_description"), get("client_name"))
+        return self.match(*self._args(r))
+
+    def why_not(self, r) -> str | None:
+        return self.resolve(*self._args(r))[1]
 
 
 def _locked(db: Session):
@@ -100,7 +127,8 @@ def apply_to_unmapped(db: Session, start=None, end=None) -> dict:
 
 
 def unmapped(db: Session, start=None, end=None) -> list[dict]:
-    """Timesheet lines with no SOW, one row per person, job, project and client, with days."""
+    """Timesheet lines with no SOW, one row per person, job, project and client, with days and why they did not map."""
+    matcher = Matcher(db)
     q = db.query(Timesheet).filter(Timesheet.sow_id.is_(None))
     if start:
         q = q.filter(Timesheet.work_date >= start)
@@ -112,7 +140,8 @@ def unmapped(db: Session, start=None, end=None) -> list[dict]:
         g = groups.get(k)
         if not g:
             g = groups[k] = {"staff_name": t.staff_name, "emp_code": t.emp_code, "job_code": t.job_code or "(blank)",
-                             "project_description": t.project_description, "client_name": t.client_name, "hours": 0.0, "lines": 0,
+                             "project_description": t.project_description, "client_name": t.client_name, "reason": matcher.why_not(t),
+                             "hours": 0.0, "lines": 0,
                              "from": t.work_date, "to": t.work_date}
         g["hours"] += t.hours
         g["lines"] += 1
@@ -162,6 +191,18 @@ def _key_for(job: str, project: str, client: str) -> str:
     return key
 
 
+JOB_LEN = 120  # job_code_maps.job_name is String(120)
+
+
+def code_for(job: str, project: str | None, client: str | None, taken: set) -> str:
+    """A unique job_code for a new or re-scoped row: the job itself when unscoped, else 'job | project | client';
+    at most 80 characters."""
+    code = _key_for(job, project or "", client or "")
+    if code in taken:
+        code = _key_for(code[:KEY_LEN - 9] + " #" + hashlib.sha1(f"{code}|{len(taken)}".encode()).hexdigest()[:7], "", "")
+    return code
+
+
 def upload(db: Session, rows: list[tuple[int, dict]]) -> dict:
     """Create or update map rows from the file. A row is identified by job + project + client (job codes compared
     without spaces or case). Returns rows read, created, updated and skipped rows with reasons."""
@@ -178,7 +219,7 @@ def upload(db: Session, rows: list[tuple[int, dict]]) -> dict:
     acc_names = {a.id: a.name for a in db.query(Account)}
     existing = {}
     for m in db.query(JobCodeMap):
-        existing.setdefault((norm(match_job(m)), norm(m.project_name), m.account_id), m)
+        existing.setdefault(scope_key(m), m)
     taken = {m.job_code for m in db.query(JobCodeMap)}
     seen, created, updated, skipped = {}, 0, 0, []
     for rown, raw in rows:
@@ -187,18 +228,21 @@ def upload(db: Session, rows: list[tuple[int, dict]]) -> dict:
         if not job:
             skipped.append({"row": rown, "reason": "no Job"})
             continue
+        if len(job) > JOB_LEN:
+            skipped.append({"row": rown, "reason": f"{job[:30]}…: the job is longer than {JOB_LEN} characters"})
+            continue
         sow = sows.get(norm(v.get("sow")))
         if not sow:
             skipped.append({"row": rown, "reason": f"{job}: SOW '{v.get('sow') or ''}' not found"})
             continue
         account_id = None
+        sow_acc = proj_acc.get(sow.project_id)
         if client:
             account_id = matcher.account_for(client)
             if not account_id:
                 skipped.append({"row": rown, "reason": f"{job}: client '{client}' is not an account or a client name in Admin; "
                                                         "add it under Admin → Client names"})
                 continue
-            sow_acc = proj_acc.get(sow.project_id)
             if sow_acc and sow_acc != account_id:
                 skipped.append({"row": rown, "reason": f"{job}: SOW {sow.number} is for {acc_names.get(sow_acc)}, "
                                                         f"not {acc_names.get(account_id)}"})
@@ -221,15 +265,15 @@ def upload(db: Session, rows: list[tuple[int, dict]]) -> dict:
         if m:
             updated += 1
         else:
-            code = job if not (project or client) else _key_for(job, project, client)
-            if code in taken:
-                code = _key_for(f"{code} #{rown}", "", "")
+            code = code_for(job, project, client, taken)
             m = JobCodeMap(job_code=code)
             db.add(m)
             taken.add(code)
             existing[key] = m
             created += 1
-        m.sow_id, m.job_name, m.project_name, m.client_name, m.account_id = sow.id, job, project or None, client or None, account_id
+        # with no Client the row takes the SOW's account: it never matches another account's lines
+        m.sow_id, m.job_name, m.project_name, m.client_name = sow.id, job, project or None, client or None
+        m.account_id = account_id or sow_acc
         if "bill_rate_day" in cols:
             m.bill_rate_day = rate
         for f in ITEM_FIELDS:

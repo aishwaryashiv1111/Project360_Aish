@@ -217,7 +217,7 @@ function Roster() {
           { h: '', r: (r) => <div className="row"><button className="sm" onClick={() => setShow(r)}>Edit</button>
             <button className="sm danger" onClick={async () => { await act(() => api.del(`/roster/${r.id}`), 'Removed'); reload() }}>Remove</button></div> }]} />
       </div>
-      {show && show !== 'emp' && <FormModal title={show === 'new' ? 'Add to roster' : 'Edit roster entry'} initial={show === 'new' ? {} : show} onClose={() => setShow(null)}
+      {show && show !== 'emp' && <FormModal title={show === 'new' ? 'Add to roster' : 'Edit roster entry'} initial={show === 'new' ? {} : { ...show, job_name: show.job_name || show.job_code, account_id: show.client_name ? show.account_id : null }} onClose={() => setShow(null)}
         fields={[{ k: 'account_id', label: 'Account', type: 'select', num: true, required: true, options: opts(accounts) },
           { k: 'employee_id', label: 'Employee', type: 'select', num: true, required: true, options: opts(emps, (e) => `${e.name} (${e.emp_code})`) },
           { k: 'sow_id', label: 'SOW', type: 'select', num: true, options: opts(sows, (s) => `${s.number} · ${s.account}`) }, { k: 'team', label: 'Team' },
@@ -269,7 +269,7 @@ function JobCodes() {
       </div>}
       <div className="card flush">
         <Table rows={rows} cols={[{ h: 'Job', r: (j) => <span className="mono">{j.job_name || j.job_code}</span> }, { h: 'Project', r: (j) => j.project_name || 'Any' },
-          { h: 'Client', r: (j) => j.account ? <>{j.client_name || j.account}{j.client_name && j.client_name !== j.account && <div className="small muted">{j.account}</div>}</> : 'Any' },
+          { h: 'Client', r: (j) => j.client_name ? <>{j.client_name}{j.client_name !== j.account && <div className="small muted">{j.account}</div>}</> : 'Any' },
           { h: 'SOW', k: 'sow_number' }, { h: 'Team', k: 'team' },
           { h: 'Client work item', r: (j) => j.client_code ? <><span className="mono">{j.client_code}</span><div className="small muted">{j.budget_group}</div></> : '—' },
           { h: 'Rate', n: 1, r: (j) => (j.bill_rate_day ? fmt.num(j.bill_rate_day, 2) : '—') },
@@ -280,10 +280,11 @@ function JobCodes() {
         <h2 style={{ padding: '14px 18px 0' }}>Unmapped timesheet lines ({unmapped?.length ?? 0})</h2>
         <Table rows={unmapped} empty="Every timesheet line maps to a SOW" cols={[{ h: 'Person', r: (u) => <>{u.staff_name}<div className="small muted">{u.emp_code}</div></> },
           { h: 'Job', r: (u) => <span className="mono">{u.job_code}</span> }, { h: 'Project', r: (u) => u.project_description || '—' }, { h: 'Client', r: (u) => u.client_name || '—' },
-          { h: 'Dates', r: (u) => `${fmt.date(u.from)} to ${fmt.date(u.to)}` }, { h: 'Days', n: 1, r: (u) => fmt.num(u.days, 2) }]} />
+          { h: 'Dates', r: (u) => `${fmt.date(u.from)} to ${fmt.date(u.to)}` }, { h: 'Days', n: 1, r: (u) => fmt.num(u.days, 2) },
+          { h: 'Why', r: (u) => <span className="small">{u.reason}</span> }]} />
       </div>
-      {show && <FormModal title="Job code mapping" wide initial={show === 'new' ? {} : show} onClose={() => setShow(null)}
-        fields={[{ k: 'job_code', label: 'Job code (as in Zoho People)', required: true },
+      {show && <FormModal title="Job code mapping" wide initial={show === 'new' ? {} : { ...show, job_name: show.job_name || show.job_code, account_id: show.client_name ? show.account_id : null }} onClose={() => setShow(null)}
+        fields={[{ k: 'job_name', label: 'Job (as in Zoho People)', required: true },
           { k: 'sow_id', label: 'SOW', type: 'select', num: true, required: true, options: opts(sows, (s) => `${s.number} · ${s.title}`) }, { k: 'team', label: 'Team' },
           { k: 'project_name', label: 'Project (only for generic jobs)', help: 'Empty = any project' },
           { k: 'account_id', label: 'Client (only for generic jobs)', type: 'select', num: true, options: opts(accounts), help: 'Empty = any client' },

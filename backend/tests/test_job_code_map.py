@@ -319,3 +319,140 @@ def test_signed_off_month_lines_are_held_not_mapped(c, setup):
         db.query(Reconciliation).filter(Reconciliation.month == "2030-03").delete()
         db.query(Timesheet).filter(Timesheet.external_id == "test-hold-1").delete()
         db.commit()
+
+
+# ---------------------------------------------------------------- review fixes
+def _ts_line(db, emp, name, job, project, client, day, ext):
+    from app.models import Timesheet
+    db.add(Timesheet(staff_name=name, emp_code=emp, work_date=day, hours=8, job_code=job, project_description=project,
+                     client_name=client, source="timelog_upload", external_id=ext))
+
+
+def test_unscoped_row_never_matches_another_accounts_lines(c, setup):
+    """An 'HLD' row on a Vodafone SOW must not take Northbridge Bank's 'HLD' lines."""
+    h = login(c, "pmohead")
+    sows = sow_ids(c, h)
+    r = upload_map(c, h, xlsx(MAP_HEAD, [["ZHLD", "", "", "SOW-VODA-2026-0004", "", "", "", "", "", "", ""]]))
+    assert r.json()["created"] == 1, r.text
+    alpha = next(m for m in c.get("/api/job-codes", headers=h).json() if m["job_code"] == "ZHLD")
+    assert alpha["account"] == "Vodafone UK" and alpha["client_name"] is None  # the SOW's account, no client scope
+    r = upload_timelog(c, h, timelog([date(2027, 2, 10)], [("SAN1001", "Karthik Reddy", "ZHLD", "Zeta", "Northbridge Bank", 1),
+                                                           ("SAN1003", "Rahul Verma", "zhld", "Zeta", "Vodafone Group", 1),
+                                                           ("SAN1005", "Arjun Das", "ZHLD", "Zeta", "", 1)]))
+    assert r.status_code == 200, r.text
+    got = {t["emp_code"]: t["sow_id"] for t in lines(c, h, "2027-02") if t["job_code"].upper() == "ZHLD"}
+    assert got == {"SAN1001": None, "SAN1003": sows["SOW-VODA-2026-0004"], "SAN1005": sows["SOW-VODA-2026-0004"]}
+
+
+def test_equally_specific_rows_are_ambiguous(c, setup):
+    h = login(c, "pmohead")
+    # project-only and client-only rows for the same job are equally specific: neither wins
+    r = upload_map(c, h, xlsx(MAP_HEAD, [["AMB-1", "Kappa", "", "SOW-VODA-2026-0004", "", "", "", "", "", "", ""],
+                                         ["AMB-1", "", "Vodafone UK", "SOW-VODA-2026-0005", "", "", "", "", "", "", ""]]))
+    assert r.json()["created"] == 2, r.text
+    r = upload_timelog(c, h, timelog([date(2027, 2, 11)], [("SAN1003", "Rahul Verma", "AMB-1", "Kappa", "Vodafone UK", 1)]))
+    assert r.status_code == 200, r.text
+    line = next(t for t in lines(c, h, "2027-02") if t["job_code"] == "AMB-1")
+    assert line["sow_id"] is None
+    u = next(u for u in c.get("/api/job-codes/unmapped?month=2027-02", headers=h).json() if u["job_code"] == "AMB-1")
+    assert u["reason"].startswith("ambiguous:") and "AMB-1 | Kappa" in u["reason"] and "AMB-1 | Vodafone UK" in u["reason"]
+    nomatch = next(u for u in c.get("/api/job-codes/unmapped?month=2027-01", headers=h).json() if u["job_code"] == "NEW-999")
+    assert nomatch["reason"] == "no mapping"
+
+
+def test_crud_rejects_a_code_that_normalises_to_an_existing_one(c, setup):
+    h = login(c, "pmohead")
+    sows = sow_ids(c, h)
+    r = c.post("/api/job-codes", headers=h, json={"job_code": "AB-1", "sow_id": sows["SOW-VODA-2026-0004"]})
+    assert r.status_code == 200, r.text
+    r2_ = c.post("/api/job-codes", headers=h, json={"job_code": "ab - 1", "sow_id": sows["SOW-VODA-2026-0005"]})
+    assert r2_.status_code == 409 and "AB-1" in r2_.json()["detail"]
+    other = c.post("/api/job-codes", headers=h, json={"job_code": "AB-2", "sow_id": sows["SOW-VODA-2026-0004"]}).json()
+    assert c.put(f"/api/job-codes/{other['id']}", headers=h, json={"job_code": "ab-1"}).status_code == 409
+
+
+def test_crud_scoped_generic_jobs(c, setup):
+    h = login(c, "pmohead")
+    sows = sow_ids(c, h)
+    nb = account_id(c, h, "Northbridge Bank")
+    a = c.post("/api/job-codes", headers=h, json={"job_name": "Review", "project_name": "Gamma", "sow_id": sows["SOW-VODA-2026-0004"]})
+    b = c.post("/api/job-codes", headers=h, json={"job_name": "Review", "project_name": "Delta", "sow_id": sows["SOW-VODA-2026-0005"]})
+    assert a.status_code == 200 and b.status_code == 200, (a.text, b.text)
+    assert (a.json()["job_name"], a.json()["job_code"]) == ("Review", "Review | Gamma")
+    # the same scope again is refused, not a server error
+    assert c.post("/api/job-codes", headers=h, json={"job_name": "review", "project_name": "gamma",
+                                                     "sow_id": sows["SOW-VODA-2026-0004"]}).status_code == 409
+    # a client that is not the SOW's account is refused
+    assert c.post("/api/job-codes", headers=h, json={"job_name": "Review", "account_id": nb,
+                                                     "sow_id": sows["SOW-VODA-2026-0004"]}).status_code == 422
+    r = c.put(f"/api/job-codes/{a.json()['id']}", headers=h, json={"job_name": "Review", "project_name": "Omega",
+                                                                    "sow_id": sows["SOW-VODA-2026-0004"]})
+    assert r.status_code == 200 and r.json()["job_code"] == "Review | Omega", r.text
+    r = upload_timelog(c, h, timelog([date(2027, 2, 12)], [("SAN1003", "Rahul Verma", "Review", "Delta", "", 1),
+                                                           ("SAN1005", "Arjun Das", "Review", "Omega", "", 1)]))
+    got = {t["emp_code"]: t["sow_id"] for t in lines(c, h, "2027-02") if t["job_code"] == "Review"}
+    assert got == {"SAN1003": sows["SOW-VODA-2026-0005"], "SAN1005": sows["SOW-VODA-2026-0004"]}
+
+
+def test_alias_cannot_be_another_accounts_name(c, setup):
+    h = login(c, "pmohead")
+    vf = account_id(c, h, "Vodafone UK")
+    r = c.post("/api/client-aliases", headers=h, json={"alias": "northbridge  bank", "account_id": vf})
+    assert r.status_code == 409 and "Northbridge Bank" in r.json()["detail"]
+    # an alias written directly in the database still never overrides an account's own name
+    from app.db import SessionLocal
+    from app.models import ClientAlias
+    from app.services.job_code_map import Matcher
+    with SessionLocal() as db:
+        db.add(ClientAlias(alias="Helios Energy", account_id=vf))
+        db.flush()
+        assert Matcher(db).account_for("helios energy") == account_id(c, h, "Helios Energy")
+        db.rollback()
+
+
+def test_invoiced_month_lines_are_held(c, setup):
+    from app.db import SessionLocal
+    from app.models import Invoice, Timesheet
+    h = login(c, "pmohead")
+    sid = sow_ids(c, h)["SOW-VODA-2026-0005"]
+    with SessionLocal() as db:
+        cols = Invoice.__table__.columns
+        inv = Invoice(sow_id=sid, period="2030-04", kind="Monthly", status="Draft")
+        for col in cols:  # fill any other required column with a harmless value
+            if not col.nullable and col.default is None and not col.primary_key and getattr(inv, col.name) is None:
+                setattr(inv, col.name, 0 if str(col.type) in ("FLOAT", "INTEGER") else "T")
+        db.add(inv)
+        _ts_line(db, "SAN1003", "Rahul Verma", "HOLD-2", "P", "Vodafone UK", date(2030, 4, 1), "test-hold-2")
+        db.commit()
+        inv_id = inv.id
+    r = upload_map(c, h, xlsx(MAP_HEAD, [["HOLD-2", "", "", "SOW-VODA-2026-0005", "", "", "", "", "", "", ""]]))
+    assert r.json()["held_lines"] == 1, r.text
+    with SessionLocal() as db:
+        assert db.query(Timesheet).filter(Timesheet.external_id == "test-hold-2").one().sow_id is None
+        db.query(Timesheet).filter(Timesheet.external_id == "test-hold-2").delete()
+        db.query(Invoice).filter(Invoice.id == inv_id).delete()
+        db.commit()
+
+
+def test_pack_keeps_generic_items_apart(c, setup):
+    """Two generic work items on one SOW with no work item code and the same rate stay separate in the pack."""
+    h = login(c, "pmohead")
+    sid = sow_ids(c, h)["SOW-VODA-2026-0005"]
+    r = upload_map(c, h, xlsx(MAP_HEAD, [["Support", "Iota", "", "SOW-VODA-2026-0005", "", "", "", "", "", "", 300],
+                                         ["Support", "Lambda", "", "SOW-VODA-2026-0005", "", "", "", "", "", "", 300]]))
+    assert r.json()["created"] == 2, r.text
+    upload_timelog(c, h, timelog([date(2027, 2, 15)], [("SAN1003", "Rahul Verma", "Support", "Iota", "", 1),
+                                                       ("SAN1005", "Arjun Das", "Support", "Lambda", "", 1)]))
+    pack = c.get(f"/api/sows/{sid}/timesheet-pack?month=2027-02", headers=h).json()
+    codes = {s["Project Code"] for s in pack["summary"] if "Support" in str(s["Project Code"])}
+    assert len(codes) == 2
+
+
+def test_long_job_names(c, setup):
+    h = login(c, "pmohead")
+    long80 = "L" * 95
+    r = upload_map(c, h, xlsx(MAP_HEAD, [[long80, "", "", "SOW-VODA-2026-0005", "", "", "", "", "", "", ""],
+                                         ["X" * 121, "", "", "SOW-VODA-2026-0005", "", "", "", "", "", "", ""]]))
+    assert r.json()["created"] == 1 and "120" in r.json()["skipped"][0]["reason"], r.text
+    m = next(m for m in c.get("/api/job-codes", headers=h).json() if m["job_name"] == long80)
+    assert len(m["job_code"]) <= 80
