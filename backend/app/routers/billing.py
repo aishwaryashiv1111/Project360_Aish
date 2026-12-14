@@ -12,6 +12,7 @@ from ..services.common import get_or_404, parse_date
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 FIN = ("finance", "pmo")
+INVOICE_READ = ("finance", "pmo", "management")  # never sales (story #3)
 
 
 def inv_dict(db: Session, i: Invoice) -> dict:
@@ -26,7 +27,7 @@ def inv_dict(db: Session, i: Invoice) -> dict:
 
 
 @router.get("")
-def invoices(status: str | None = None, db: Session = Depends(get_db), user=Depends(current_user)):
+def invoices(status: str | None = None, db: Session = Depends(get_db), user=Depends(require(*INVOICE_READ))):
     q = db.query(Invoice)
     if status:
         q = q.filter(Invoice.status == status)
@@ -34,7 +35,7 @@ def invoices(status: str | None = None, db: Session = Depends(get_db), user=Depe
 
 
 @router.get("/billable")
-def billable(month: str, db: Session = Depends(get_db), user=Depends(current_user)):
+def billable(month: str, db: Session = Depends(get_db), user=Depends(require(*INVOICE_READ))):
     """What can be invoiced now: completed milestones and T&M SOWs with an approved reconciliation for the month."""
     from ..models import Reconciliation
     ms = []
@@ -54,7 +55,7 @@ def billable(month: str, db: Session = Depends(get_db), user=Depends(current_use
 
 
 @router.get("/{inv_id}")
-def invoice(inv_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+def invoice(inv_id: int, db: Session = Depends(get_db), user=Depends(require(*INVOICE_READ))):
     return inv_dict(db, get_or_404(db, Invoice, inv_id))
 
 
@@ -87,7 +88,7 @@ def transition(inv_id: int, data: dict = Body(...), db: Session = Depends(get_db
 
 
 @router.get("/{inv_id}/document")
-def document(inv_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+def document(inv_id: int, db: Session = Depends(get_db), user=Depends(require(*INVOICE_READ))):
     import html
     i = get_or_404(db, Invoice, inv_id)
     d = inv_dict(db, i)

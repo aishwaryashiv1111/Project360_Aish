@@ -22,6 +22,7 @@ import { Approvals, Exceptions } from './pages/Controls'
 import { ProfileModal } from './components/Comms'
 
 // Sidebar: collapsible groups (Zoho style). Items: [path, label, count key, feature flag, roles]
+const DELIVERY_ROLES = ['admin', 'pmo', 'finance', 'management'] // the server refuses sales here (story #3)
 const NAV = [
   ['Home', [['/', 'Dashboard'], ['/exceptions', 'Exceptions', 'ex'], ['/approvals', 'Approvals', 'ap']]],
   ['Sales', [['/deals', 'Deals'], ['/accounts', 'Accounts']]],
@@ -29,7 +30,7 @@ const NAV = [
     ['/leaderboard', 'Leaderboard']]],
   ['PMO', [['/intakes', 'PMO inbox', 'intakes'], ['/projects', 'Projects'], ['/sows', 'SOWs'], ['/templates', 'SOW templates'],
     ['/purchase-orders', 'Purchase orders', 'pos']]],
-  ['Delivery & Billing', [['/timesheets', 'Timesheets & recon'], ['/invoices', 'Invoicing']]],
+  ['Delivery & Billing', [['/timesheets', 'Timesheets & recon', null, null, DELIVERY_ROLES], ['/invoices', 'Invoicing', null, null, DELIVERY_ROLES]]],
   ['Reports', [['/executive', 'Executive reports', null, null, ['admin', 'management', 'finance']], ['/reports', 'Reports & P&L']]],
   ['Setup', [['/integrations', 'Integrations'], ['/admin', 'Admin']]],
 ]

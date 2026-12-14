@@ -206,8 +206,8 @@ def seed(db: Session):
     finance = users["finance"]
     for m, paid in [("2026-09", True), ("2026-10", False)]:
         rec = recon_service.build(db, vf.id, m)
-        for _ in range(3):
-            recon_service.review(db, rec, admin, "Reviewed")
+        for who in ("sowlead", "pmolead", "pmohead"):  # three levels, three people (story #3)
+            recon_service.review(db, rec, users[who], "Reviewed")
         inv = invoice_service.invoice_month(db, s_vf, m, finance)
         invoice_service.transition(db, inv, "Milestone Submitted", finance, fieldglass_ref=f"FG-MS-{m.replace('-', '')}")
         invoice_service.transition(db, inv, "GRN Approved", finance)

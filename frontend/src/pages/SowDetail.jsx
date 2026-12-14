@@ -44,7 +44,7 @@ export default function SowDetail() {
           <div><span>Value</span><b>{fmt.money(s.value, s.currency)}</b></div><div><span>Billing model</span><b>{s.billing_model}</b></div>
           <div><span>Term</span><b>{fmt.date(s.start_date)} – {fmt.date(s.end_date)}</b></div><div><span>Billing entity</span><b>{s.entity_code}</b></div>
           <div><span>Forecast revenue</span><b>{fmt.money(s.forecast.revenue, s.currency)}</b></div>
-          <div><span>Forecast margin</span><b>{fmt.pct(s.forecast.margin_pct)}</b></div>
+          {s.forecast.margin_pct !== undefined && <div><span>Forecast margin</span><b>{fmt.pct(s.forecast.margin_pct)}</b></div>}
           <div><span>Fieldglass SOW ID</span><b>{s.fieldglass_sow_id || '—'}</b></div>
           <div><span>PO</span><b>{s.po_number || (s.po_status ? <Badge s={s.po_status} /> : '—')}</b></div>
         </div>
@@ -53,15 +53,15 @@ export default function SowDetail() {
         {s.status === 'Signed' && <div className="alert ok" style={{ margin: '12px 0 0' }}>Signed SOWs are locked. Create an extension SOW from the project for changes.</div>}
       </div>
       <SowTrackerCard s={s} reload={reload} />
-      <Tabs tabs={['Document', 'Resource forecast', 'Milestones', 'Purchase orders', 'Invoices', 'History']} on={tab} set={setTab} />
+      <Tabs tabs={['Document', 'Resource forecast', 'Milestones', 'Purchase orders', ...(s.invoices ? ['Invoices'] : []), 'History']} on={tab} set={setTab} />
       {tab === 'Document' && <DocumentTab s={s} locked={locked} reload={reload} />}
       {tab === 'Resource forecast' && <ForecastTab s={s} reload={reload} />}
       {tab === 'Milestones' && <MilestonesTab s={s} reload={reload} />}
       {tab === 'Purchase orders' && <div className="card flush"><Table rows={s.purchase_orders} cols={[
         { h: 'PO number', r: (p) => p.po_number || '—' }, { h: 'Status', r: (p) => <Badge s={p.status} /> }, { h: 'Amount', n: 1, r: (p) => fmt.money(p.amount, p.currency) },
-        { h: 'Invoiced', n: 1, r: (p) => fmt.money(p.consumed, p.currency) }, { h: 'Remaining', n: 1, r: (p) => fmt.money(p.remaining, p.currency) },
+        ...(s.invoices ? [{ h: 'Invoiced', n: 1, r: (p) => fmt.money(p.consumed, p.currency) }, { h: 'Remaining', n: 1, r: (p) => fmt.money(p.remaining, p.currency) }] : []),
         { h: 'Next follow-up', r: (p) => fmt.date(p.next_follow_up) }, { h: '', r: () => <Link to="/purchase-orders">Manage</Link> }]} /></div>}
-      {tab === 'Invoices' && <div className="card flush"><Table rows={s.invoices} cols={[{ h: 'Number', r: (i) => i.number || 'Draft' }, { h: 'Kind', k: 'kind' },
+      {tab === 'Invoices' && s.invoices && <div className="card flush"><Table rows={s.invoices} cols={[{ h: 'Number', r: (i) => i.number || 'Draft' }, { h: 'Kind', k: 'kind' },
         { h: 'Period', k: 'period' }, { h: 'Subtotal', n: 1, r: (i) => fmt.money(i.subtotal, i.currency) }, { h: 'Total', n: 1, r: (i) => fmt.money(i.total, i.currency) },
         { h: 'Status', r: (i) => <Badge s={i.status} /> }]} /></div>}
       {tab === 'History' && <div className="card flush"><Table rows={[...s.history].reverse()} cols={[{ h: 'When', r: (h) => new Date(h.at).toLocaleString('en-GB') },
@@ -128,7 +128,9 @@ function ForecastTab({ s, reload }) {
     if (!isNaN(n)) { await act(() => api.put(`/forecast/${f.id}`, { mandays: Object.fromEntries(months.map((m) => [m, n])) }), 'Filled'); reload() }
   }
   const F = s.forecast
-  const chart = F.months.map((r) => ({ month: fmt.month(r.month), Revenue: r.revenue, Cost: r.cost, 'Margin %': r.margin_pct }))
+  const costs = F.cost !== undefined // the server leaves cost and margin out for sales (story #3)
+  const c = (v) => (costs ? fmt.num(v, 0) : '—')
+  const chart = F.months.map((r) => (costs ? { month: fmt.month(r.month), Revenue: r.revenue, Cost: r.cost, 'Margin %': r.margin_pct } : { month: fmt.month(r.month), Revenue: r.revenue }))
   return (
     <>
       {s.forecast_lines.some((f) => ['Pending', 'Rejected'].includes(f.rate_status)) && <div className="alert">Some day rates are below the rate card. Finance must approve them (Approvals) before this SOW can be approved or sent.</div>}
@@ -136,9 +138,9 @@ function ForecastTab({ s, reload }) {
         <div className="card kpi"><div className="label">Total mandays</div><div className="value">{fmt.num(F.total_mandays)}</div></div>
         <div className="card kpi"><div className="label">Forecast revenue</div><div className="value">{fmt.money(F.revenue, s.currency)}</div>
           <div className="sub">{F.variance_to_sow >= 0 ? '+' : ''}{fmt.money(F.variance_to_sow, s.currency)} vs SOW value</div></div>
-        <div className="card kpi"><div className="label">Forecast cost</div><div className="value">{fmt.money(F.cost, s.currency)}</div></div>
-        <div className={`card kpi ${F.margin_pct < 30 ? 'warn' : ''}`}><div className="label">Margin</div><div className="value">{fmt.pct(F.margin_pct)}</div>
-          <div className="sub">{fmt.money(F.margin, s.currency)}</div></div>
+        {costs && <div className="card kpi"><div className="label">Forecast cost</div><div className="value">{fmt.money(F.cost, s.currency)}</div></div>}
+        {costs && <div className={`card kpi ${F.margin_pct < 30 ? 'warn' : ''}`}><div className="label">Margin</div><div className="value">{fmt.pct(F.margin_pct)}</div>
+          <div className="sub">{fmt.money(F.margin, s.currency)}</div></div>}
       </div>
       <div className="card flush" style={{ marginBottom: 16 }}>
         <div className="row" style={{ justifyContent: 'space-between', padding: '14px 18px 0' }}>
@@ -159,11 +161,11 @@ function ForecastTab({ s, reload }) {
                     <td><b>{f.role}</b><div className="small muted">{emp ? emp.name : 'Unnamed'} · {f.location}</div>
                       {['Pending', 'Approved', 'Rejected'].includes(f.rate_status) && <span className={`badge ${f.rate_status === 'Approved' ? 'green' : f.rate_status === 'Rejected' ? 'red' : 'amber'}`}
                         title={`Rate card ${fmt.num(f.standard_rate_day, 0)}/day`}>Below rate card: {f.rate_status === 'Pending' ? 'awaiting Finance' : f.rate_status.toLowerCase()}</span>}</td>
-                    <td>{f.team}</td><td className="n">{fmt.num(f.bill_rate_day, 0)}</td><td className="n">{fmt.num(f.cost_rate_day, 0)}</td>
+                    <td>{f.team}</td><td className="n">{fmt.num(f.bill_rate_day, 0)}</td><td className="n">{c(f.cost_rate_day)}</td>
                     {months.map((m) => <td key={m} className="n">{locked ? (f.mandays?.[m] ?? '') :
                       <input className="inline-input" value={val(f, m)} onChange={(e) => setDraft((d) => ({ ...d, [f.id]: { ...(d[f.id] || {}), [m]: e.target.value } }))}
                         onBlur={(e) => draft[f.id]?.[m] !== undefined && saveCell(f, m, e.target.value)} />}</td>)}
-                    <td className="n">{fmt.num(days)}</td><td className="n">{fmt.num(days * f.bill_rate_day, 0)}</td><td className="n">{fmt.num(days * f.cost_rate_day, 0)}</td>
+                    <td className="n">{fmt.num(days)}</td><td className="n">{fmt.num(days * f.bill_rate_day, 0)}</td><td className="n">{c(days * f.cost_rate_day)}</td>
                     <td>{!locked && <div className="row"><button className="sm" onClick={() => fill(f)}>Fill</button>
                       <button className="sm danger" onClick={async () => { await act(() => api.del(`/forecast/${f.id}`)); reload() }}>×</button></div>}</td>
                   </tr>
@@ -171,18 +173,18 @@ function ForecastTab({ s, reload }) {
               })}
               {F.months.length > 0 && <tr className="total"><td colSpan={4}>Total</td>
                 {months.map((m) => <td key={m} className="n">{fmt.num(F.months.find((x) => x.month === m)?.mandays || 0)}</td>)}
-                <td className="n">{fmt.num(F.total_mandays)}</td><td className="n">{fmt.num(F.revenue, 0)}</td><td className="n">{fmt.num(F.cost, 0)}</td><td /></tr>}
+                <td className="n">{fmt.num(F.total_mandays)}</td><td className="n">{fmt.num(F.revenue, 0)}</td><td className="n">{c(F.cost)}</td><td /></tr>}
             </tbody>
           </table>
         </div>
       </div>
-      {chart.length > 0 && <div className="card"><h2>Monthly revenue, cost and margin</h2>
+      {chart.length > 0 && <div className="card"><h2>{costs ? 'Monthly revenue, cost and margin' : 'Monthly revenue'}</h2>
         <ResponsiveContainer width="100%" height={240}>
           <ComposedChart data={chart}><CartesianGrid stroke="#eef2f7" vertical={false} /><XAxis dataKey="month" tick={{ fontSize: 12 }} />
             <YAxis yAxisId="a" tick={{ fontSize: 12 }} width={56} /><YAxis yAxisId="b" orientation="right" unit="%" tick={{ fontSize: 12 }} width={40} />
             <Tooltip /><Legend wrapperStyle={{ fontSize: 12 }} />
-            <Bar yAxisId="a" dataKey="Revenue" fill="#226db4" radius={[3, 3, 0, 0]} /><Bar yAxisId="a" dataKey="Cost" fill="#f0a020" radius={[3, 3, 0, 0]} />
-            <Line yAxisId="b" dataKey="Margin %" stroke="#1c2236" strokeWidth={2} />
+            <Bar yAxisId="a" dataKey="Revenue" fill="#226db4" radius={[3, 3, 0, 0]} />{costs && <Bar yAxisId="a" dataKey="Cost" fill="#f0a020" radius={[3, 3, 0, 0]} />}
+            {costs && <Line yAxisId="b" dataKey="Margin %" stroke="#1c2236" strokeWidth={2} />}
           </ComposedChart>
         </ResponsiveContainer></div>}
       {add && <AddResource s={s} rates={rates} emps={emps} onClose={() => { setAdd(false); reload() }} />}

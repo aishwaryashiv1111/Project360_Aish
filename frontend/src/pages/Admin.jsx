@@ -23,20 +23,20 @@ export default function Admin() {
   const { user } = useApp()
   const [tab, setTab] = useState('Rate card')
   const { cfg } = useApp()
-  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', 'Budgets', ...(cfg.features?.follow_ups ? ['Follow-up rules'] : []), ...(cfg.features?.conversations ? ['WhatsApp templates'] : []), ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
+  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', ...(['admin', 'finance', 'management', 'pmo'].includes(user.role) ? ['Budgets'] : []), ...(cfg.features?.follow_ups ? ['Follow-up rules'] : []), ...(cfg.features?.conversations ? ['WhatsApp templates'] : []), ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
   return (
     <>
       <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>
       <Tabs tabs={tabs} on={tab} set={setTab} />
       {tab === 'Rate card' && <CrudTab path="/rate-cards" title="rate" initial={{ currency: 'GBP', location: 'Offshore' }}
-        cols={[{ h: 'Role', k: 'role' }, { h: 'Location', k: 'location' }, { h: 'Currency', k: 'currency' }, { h: 'Bill / day', n: 1, k: 'bill_rate_day' }, { h: 'Cost / day', n: 1, k: 'cost_rate_day' },
-          { h: 'Margin', n: 1, r: (r) => fmt.pct(((r.bill_rate_day - r.cost_rate_day) / r.bill_rate_day) * 100) }]}
+        cols={[{ h: 'Role', k: 'role' }, { h: 'Location', k: 'location' }, { h: 'Currency', k: 'currency' }, { h: 'Bill / day', n: 1, k: 'bill_rate_day' }, { h: 'Cost / day', n: 1, r: (r) => r.cost_rate_day ?? '—' },
+          { h: 'Margin', n: 1, r: (r) => (r.cost_rate_day === undefined ? '—' : fmt.pct(((r.bill_rate_day - r.cost_rate_day) / r.bill_rate_day) * 100)) }]}
         fields={[{ k: 'role', label: 'Role', required: true }, { k: 'location', label: 'Location', type: 'select', options: [{ v: 'Offshore', l: 'Offshore' }, { v: 'Onshore', l: 'Onshore' }] },
           { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES }, { k: 'bill_rate_day', label: 'Bill rate / day', type: 'number', required: true },
           { k: 'cost_rate_day', label: 'Cost rate / day', type: 'number', required: true }]} />}
       {tab === 'Employees' && <CrudTab path="/employees" title="employee" initial={{ location: 'India', cost_currency: 'GBP', active: true }}
         cols={[{ h: 'Code', k: 'emp_code' }, { h: 'Name', k: 'name' }, { h: 'Designation', k: 'designation' }, { h: 'Location', k: 'location' },
-          { h: 'Type', r: (e) => e.employment_type || 'Employee' }, { h: 'Cost / day', n: 1, r: (e) => fmt.money(e.cost_rate_day, e.cost_currency) }, { h: 'Status', r: (e) => <Badge s={e.active ? 'Active' : 'Inactive'} tone={e.active ? 'green' : ''} /> }]}
+          { h: 'Type', r: (e) => e.employment_type || 'Employee' }, { h: 'Cost / day', n: 1, r: (e) => (e.cost_rate_day === undefined ? '—' : fmt.money(e.cost_rate_day, e.cost_currency)) }, { h: 'Status', r: (e) => <Badge s={e.active ? 'Active' : 'Inactive'} tone={e.active ? 'green' : ''} /> }]}
         fields={[{ k: 'emp_code', label: 'Employee ID', required: true }, { k: 'name', label: 'Name', required: true }, { k: 'email', label: 'Email' }, { k: 'designation', label: 'Designation' },
           { k: 'location', label: 'Location', type: 'select', options: ['India', 'UK', 'USA', 'UAE'].map((x) => ({ v: x, l: x })) }, { k: 'cost_rate_day', label: 'Cost / day', type: 'number' },
           { k: 'cost_currency', label: 'Cost currency', type: 'select', options: CURRENCIES }, { k: 'zoho_id', label: 'Zoho People id' },
