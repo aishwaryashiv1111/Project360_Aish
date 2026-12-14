@@ -110,15 +110,14 @@ TIMELOG_ALIASES = {
     "total": ["total divided hours", "total divided days", "total days"],
 }
 TIMELOG_SOURCE = "timelog_upload"
+MAX_DAY_VALUE = 1.5  # a day cell above this is hours, not days
 TIMELOG_STATUSES = {"approved": "Approved", "pending": "Pending", "not submitted": "Not Submitted"}
 
 
 def is_timelog_layout(headers: list[str]) -> bool:
-    """The days layout has a 'Total Divided Hours' column, or Emp ID + Status with one column per day."""
-    norm = {_norm(h) for h in headers}
-    if norm & set(TIMELOG_ALIASES["total"]):
-        return True
-    return "emp id" in norm and "status" in norm and any(_is_date(h) for h in headers)
+    """The days layout is recognised by its 'Total Divided Hours' (or 'Total Days') column only, so an hours CTR that
+    happens to have a Status column is never read as days."""
+    return bool({_norm(h) for h in headers} & set(TIMELOG_ALIASES["total"]))
 
 
 def _is_date(h) -> bool:
@@ -164,6 +163,9 @@ def parse_timelog_csv(text: str) -> dict:
             except ValueError:
                 bad = f"{who}: '{v}' on {h} is not a number of days"
                 break
+            if n > MAX_DAY_VALUE:
+                raise ValueError(f"Row {rown}: {who} has {v} on {h}. The values look like hours, not days; "
+                                 "the timelog file must give days (1, 0.5, 0.75).")
             if n:
                 days.append((d, n))
         if bad:
@@ -191,7 +193,8 @@ def parse_timelog_csv(text: str) -> dict:
     rows = list(agg.values())
     for r in rows:
         r["hours"] = r["days"] * settings.hours_per_day  # stored in hours like every other CTR line
-    return {"rows": rows, "job_lines": lines_read, "skipped": skipped, "warnings": warnings}
+    return {"rows": rows, "job_lines": lines_read, "skipped": skipped, "warnings": warnings,
+            "first_day": min(d for _, d in date_cols), "last_day": max(d for _, d in date_cols)}
 
 
 def timelog_report(rows: list[dict]) -> dict:

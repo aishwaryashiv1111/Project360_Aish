@@ -108,8 +108,58 @@ def _csv_headers(text: str) -> list[str]:
     return next(csv.reader(io.StringIO(text.lstrip("\ufeff"))), [])
 
 
+def _timelog_scope(db: Session, rows: list[dict], first, last) -> tuple[list[Timesheet], list[int], list[int]]:
+    """What a timelog upload replaces: earlier timelog lines between the file's first and last day column, for the people
+    in the file only. Returns those lines, the accounts touched (old and new lines) and the SOWs touched."""
+    from ..models import Project
+    emps = db.query(Employee).all()
+    by_code = {e.emp_code.lower(): e for e in emps}
+    by_name = {e.name.lower(): e for e in emps}
+    codes, names, emp_ids = set(), set(), set()
+    for r in rows:
+        e = by_code.get((r.get("emp_code") or "").lower()) or by_name.get((r.get("staff_name") or "").lower())
+        if r.get("emp_code"):
+            codes.add(r["emp_code"].lower())
+        if e:
+            codes.add(e.emp_code.lower())
+            emp_ids.add(e.id)
+        if r.get("staff_name"):
+            names.add(r["staff_name"].lower())
+    old = [t for t in db.query(Timesheet).filter(Timesheet.source == zoho.TIMELOG_SOURCE, Timesheet.work_date >= first,
+                                                  Timesheet.work_date <= last)
+           if (t.emp_code or "").lower() in codes or (not t.emp_code and (t.staff_name or "").lower() in names)]
+    maps = {m.job_code.strip().lower(): m.sow_id for m in db.query(JobCodeMap)}
+    sow_ids = {maps.get((r.get("job_code") or "").strip().lower()) for r in rows} | {t.sow_id for t in old}
+    sow_ids.discard(None)
+    proj_acc = {p.id: p.account_id for p in db.query(Project)}
+    accounts = {proj_acc.get(s.project_id) for s in db.query(Sow).filter(Sow.id.in_(sow_ids or {-1}))}
+    accounts |= {r.account_id for r in db.query(RosterEntry).filter(RosterEntry.employee_id.in_(emp_ids or {-1}))}
+    accounts.discard(None)
+    return old, sorted(accounts), sorted(sow_ids)
+
+
+def _signed_off_check(db: Session, months: list[str], account_ids: list[int], sow_ids: list[int]):
+    """Refuse the upload if a touched month is past Draft in reconciliation, or invoiced, for a touched account."""
+    from ..models import Invoice
+
+    def month_label(m):
+        return datetime.strptime(f"{m}-01", "%Y-%m-%d").strftime("%B %Y")
+    names = {a.id: a.name for a in db.query(Account).filter(Account.id.in_(account_ids or [-1]))}
+    for rec in db.query(Reconciliation).filter(Reconciliation.month.in_(months), Reconciliation.account_id.in_(account_ids or [-1])):
+        if rec.status != "Draft":
+            raise HTTPException(409, f"{month_label(rec.month)} is signed off for {names.get(rec.account_id)} ({rec.status}); "
+                                     "reopen it first. Nothing was uploaded.")
+    inv = (db.query(Invoice).filter(Invoice.period.in_(months), Invoice.sow_id.in_(sow_ids or [-1]), Invoice.status != "Cancelled")
+           .first())
+    if inv:
+        sow = db.get(Sow, inv.sow_id)
+        raise HTTPException(409, f"{month_label(inv.period)} is invoiced for {sow.number if sow else 'a SOW'} in this file; "
+                                 "cancel the invoice and reopen the reconciliation first. Nothing was uploaded.")
+
+
 def _ingest_timelog(db: Session, text: str, filename: str | None, user) -> dict:
-    """Zoho Analytics timelog (days per person and job, with Status). Replaces the months it covers (E07-S06)."""
+    """Zoho Analytics timelog (days per person and job, with Status). Replaces the same people's timelog lines between
+    the file's first and last day (E07-S06)."""
     try:
         parsed = zoho.parse_timelog_csv(text)
     except ValueError as e:
@@ -118,14 +168,17 @@ def _ingest_timelog(db: Session, text: str, filename: str | None, user) -> dict:
     if not rows:
         raise HTTPException(422, "No days found in the timelog file. Expected Emp ID, Emp Name, Job Name, Status and one column per day.")
     report = zoho.timelog_report(rows)
-    replaced = 0
-    for m in report["months"]:  # uploading a month again replaces the lines this file loaded before
-        start, end = month_bounds(m)
-        replaced += db.query(Timesheet).filter(Timesheet.source == zoho.TIMELOG_SOURCE, Timesheet.work_date >= start,
-                                               Timesheet.work_date <= end).delete(synchronize_session=False)
+    first, last = parsed["first_day"], parsed["last_day"]
+    months = sorted({first.strftime("%Y-%m"), last.strftime("%Y-%m"), *report["months"]})
+    old, account_ids, sow_ids = _timelog_scope(db, rows, first, last)
+    _signed_off_check(db, months, account_ids, sow_ids)
+    for t in old:  # uploading the same days again replaces them, never doubles them
+        db.delete(t)
+    db.flush()
     result = zoho.ingest_ctr(db, rows, zoho.TIMELOG_SOURCE)
-    out = {"layout": "days", **report, "job_lines": parsed["job_lines"], "replaced": replaced, **result,
-           "skipped": parsed["skipped"], "warnings": parsed["warnings"]}
+    accounts = sorted(a.name for a in db.query(Account).filter(Account.id.in_(account_ids or [-1])))
+    out = {"layout": "days", **report, "job_lines": parsed["job_lines"], "from": first.isoformat(), "to": last.isoformat(),
+           "accounts": accounts, "replaced": len(old), **result, "skipped": parsed["skipped"], "warnings": parsed["warnings"]}
     zoho.record_run(db, "ctr_upload", "success", {"file": filename, **{k: v for k, v in out.items() if k not in ("skipped", "warnings")},
                                                   "skipped": len(parsed["skipped"])})
     audit(db, user, "upload", "CTR", None, {"file": filename, "layout": "days", "days": out["days"], "rows": out["rows"],

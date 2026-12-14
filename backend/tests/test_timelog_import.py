@@ -104,7 +104,7 @@ def test_report_counts(uploaded):
     assert len(r["skipped"]) == 2
     assert any("total" in x.lower() for x in reasons)
     assert any("no days" in x.lower() for x in reasons)
-    # sheet rows: header is row 1, data rows 2-6, blank row 7, the empty line row 8, totals row 9
+    # sheet rows: header is row 1, data rows 2-6, blank row 7, the line with no days row 8, totals row 9
     assert sorted(s["row"] for s in r["skipped"]) == [8, 9]
 
 
@@ -201,3 +201,132 @@ def test_hours_ctr_still_reads_hours(c):
     assert r.status_code == 200 and r.json()["rows"] == 2
     got = [t for t in c.get("/api/timesheets?month=2026-10", headers=h).json() if t["emp_code"] == "HP001"]
     assert sorted(t["hours"] for t in got) == [4, 8] and all(t["approval_status"] == "Approved" for t in got)
+
+
+# ---- review fixes on PR #36
+def weekdays(start: date, end: date):
+    out, d = [], start
+    while d <= end:
+        if d.weekday() < 5:
+            out.append(d)
+        d = date.fromordinal(d.toordinal() + 1)
+    return out
+
+
+def timelog(days_cols, lines) -> bytes:
+    """lines: (emp_id, emp_name, job, status, {date: value})"""
+    wb = Workbook()
+    ws = wb.active
+    ws.append(HEAD + [d.strftime("%d-%b-%Y") for d in days_cols] + [TOTAL])
+    for emp, name, job, status, days in lines:
+        cells = [days.get(d, "") for d in days_cols]
+        ws.append([emp, name, job, "Demo project", "XX", "Demo job", "Demo Client", status, "demo log", "-", *cells,
+                   sum(float(v) for v in cells if v != "")])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def post(c, h, data, name="timelogs.xlsx"):
+    return c.post("/api/timesheets/upload-ctr", headers=h, files={"file": (name, io.BytesIO(data), XLSX)})
+
+
+def lines_between(c, h, month, codes):
+    return [t for t in c.get(f"/api/timesheets?month={month}", headers=h).json()
+            if t["source"] == "timelog_upload" and t["emp_code"] in codes]
+
+
+def test_signed_off_month_is_refused_and_nothing_changes(c):
+    """The demo Vodafone reconciliation for September 2026 is Approved and invoiced."""
+    h = login(c, "pmohead")
+    sep = weekdays(date(2026, 9, 1), date(2026, 9, 30))
+    before = c.get("/api/timesheets?month=2026-09", headers=h).json()
+    r = post(c, h, timelog(sep, [("SAN3001", "Anil Prakash", "VF-TRE-REL", "Approved", {sep[0]: 1})]))
+    assert r.status_code == 409, r.text
+    assert "September 2026" in r.json()["detail"] and "Vodafone" in r.json()["detail"] and "reopen" in r.json()["detail"]
+    assert c.get("/api/timesheets?month=2026-09", headers=h).json() == before
+
+
+def test_replace_only_between_first_and_last_day(c):
+    h = login(c, "pmohead")
+    jan = weekdays(date(2027, 1, 1), date(2027, 1, 31))
+    assert post(c, h, timelog(jan, [("SAN3004", "Ravi Desai", "NB-IPM-001", "Approved",
+                                     {date(2027, 1, 4): 1, date(2027, 1, 26): 1})])).status_code == 200
+    span = weekdays(date(2027, 1, 25), date(2027, 2, 24))  # a 25th-to-24th file
+    r = post(c, h, timelog(span, [("SAN3004", "Ravi Desai", "NB-IPM-001", "Approved", {date(2027, 2, 2): 1})]))
+    assert r.status_code == 200, r.text
+    assert r.json()["from"] == "2027-01-25" and r.json()["to"] == "2027-02-24"
+    jan_days = sorted(t["work_date"] for t in lines_between(c, h, "2027-01", {"SAN3004"}))
+    assert jan_days == ["2027-01-04"]  # kept: before the new file's first day; 26 Jan replaced
+    assert [t["work_date"] for t in lines_between(c, h, "2027-02", {"SAN3004"})] == ["2027-02-02"]
+
+
+def test_replace_only_the_people_in_the_file(c):
+    h = login(c, "pmohead")
+    mar = weekdays(date(2027, 3, 1), date(2027, 3, 31))
+    both = [("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "Approved", {mar[0]: 1}),
+            ("SAN3004", "Ravi Desai", "NB-IPM-001", "Approved", {mar[0]: 1, mar[1]: 1})]
+    r = post(c, h, timelog(mar, both))
+    assert r.status_code == 200, r.text
+    assert set(r.json()["accounts"]) == {"Vodafone UK", "Northbridge Bank"}
+    r = post(c, h, timelog(mar, [("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "Approved", {mar[2]: 1})]))  # one client only
+    assert r.status_code == 200 and r.json()["accounts"] == ["Vodafone UK"]
+    got = {(t["emp_code"], t["work_date"]) for t in lines_between(c, h, "2027-03", {"SAN3002", "SAN3004"})}
+    assert got == {("SAN3002", mar[2].isoformat()), ("SAN3004", mar[0].isoformat()), ("SAN3004", mar[1].isoformat())}
+
+
+def test_hours_ctr_with_status_column_stays_hours(c):
+    h = login(c, "pmohead")
+    csv_text = "Emp ID,Emp Name,Job Name,Status,05-Oct-2026,06-Oct-2026\nHS001,Hours Status Person,HS-001,Approved,8,4\n"
+    r = c.post("/api/timesheets/upload-ctr", headers=h, files={"file": ("ctr.csv", io.BytesIO(csv_text.encode()), "text/csv")})
+    assert r.status_code == 200, r.text
+    assert r.json()["layout"] == "hours"
+    got = [t for t in c.get("/api/timesheets?month=2026-10", headers=h).json() if t["emp_code"] == "HS001"]
+    assert sorted(t["hours"] for t in got) == [4, 8]
+
+
+def test_day_values_that_look_like_hours_are_refused(c):
+    h = login(c, "pmohead")
+    apr = weekdays(date(2027, 4, 1), date(2027, 4, 30))
+    r = post(c, h, timelog(apr, [("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "Approved", {apr[0]: 1, apr[1]: 8})]))
+    assert r.status_code == 422
+    assert "hours, not days" in r.json()["detail"]
+    assert not lines_between(c, h, "2027-04", {"SAN3002"})
+
+
+def test_no_status_skipped_and_name_without_id_kept(c):
+    h = login(c, "pmohead")
+    may = weekdays(date(2027, 5, 1), date(2027, 5, 31))
+    r = post(c, h, timelog(may, [("", "Rhea Pillai", "VF-TRE-DEP", "Approved", {may[0]: 1}),
+                                 ("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "", {may[1]: 1})]))
+    assert r.status_code == 200, r.text
+    assert [s["row"] for s in r.json()["skipped"]] == [3] and "no Status" in r.json()["skipped"][0]["reason"]
+    got = lines_between(c, h, "2027-05", {"SAN3002"})
+    assert [(t["work_date"], t["staff_name"], bool(t["employee_id"])) for t in got] == [(may[0].isoformat(), "Rhea Pillai", True)]
+
+
+def test_not_submitted_days_count_as_missing_for_defaulters(c):
+    """Decision to confirm with the PMO: Approved and Pending days count as submitted; Not Submitted days do not."""
+    h = login(c, "pmohead")
+    nb = next(a for a in c.get("/api/crm/accounts", headers=h).json() if a["name"] == "Northbridge Bank")
+    sow = next(s for s in c.get("/api/sows", headers=h).json() if s["title"] == "Integration platform modernisation")
+    emp = c.post("/api/employees", headers=h, json={"emp_code": "SAN9901", "name": "Demo Joiner", "location": "UK"})
+    assert emp.status_code in (200, 201), emp.text
+    ro = c.post("/api/roster", headers=h, json={"account_id": nb["id"], "employee_id": emp.json()["id"], "sow_id": sow["id"],
+                                                "team": "Northbridge Core", "onboard_date": "2026-12-28"})
+    assert ro.status_code in (200, 201), ro.text
+    dec = weekdays(date(2026, 12, 1), date(2026, 12, 31))
+    d28, d29, d30, d31 = date(2026, 12, 28), date(2026, 12, 29), date(2026, 12, 30), date(2026, 12, 31)
+
+    def defaulter(status):
+        days = {d28: 1, d29: 1}
+        upload = [("SAN9901", "Demo Joiner", "NB-IPM-001", "Approved", days),
+                  ("SAN9901", "Demo Joiner", "NB-IPM-001", status, {d30: 1, d31: 1})]
+        assert post(c, h, timelog(dec, upload)).status_code == 200
+        rec = c.post("/api/reconciliations/build", json={"account_id": nb["id"], "month": "2026-12"}, headers=h)
+        assert rec.status_code == 200, rec.text
+        return next((d for d in rec.json()["snapshot"]["exceptions"]["defaulters"] if d["emp_code"] == "SAN9901"), None)
+
+    d = defaulter("Not Submitted")
+    assert d and d["logged_days"] == 2 and d["missing_dates"] == [d30.isoformat(), d31.isoformat()]
+    assert defaulter("Pending") is None

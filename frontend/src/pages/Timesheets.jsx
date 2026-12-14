@@ -157,7 +157,8 @@ function Ctr() {
     const st = Object.entries(r.days_by_status).map(([k, v]) => `${k} ${fmt.num(v, 2)}`).join(', ')
     const sk = r.skipped.length ? ` · ${r.skipped.length} rows skipped (${r.skipped.slice(0, 3).map((s) => `row ${s.row}: ${s.reason}`).join('; ')}${r.skipped.length > 3 ? '; …' : ''})` : ''
     const unk = r.unknown_staff_lines ? ` · ${r.unknown_staff_lines} lines with unknown staff` : ''
-    return `Timelog uploaded: ${r.people} people · ${r.job_lines} job lines · ${fmt.num(r.days, 2)} days (${st})${sk}${unk}`
+    const acc = r.accounts.length ? ` · ${r.accounts.join(', ')}` : ''
+    return `Timelog uploaded: ${r.people} people · ${r.job_lines} job lines · ${fmt.num(r.days, 2)} days (${st}) · ${fmt.date(r.from)} to ${fmt.date(r.to)}${acc}${sk}${unk}`
   }
   const showMsg = (r) => toast(`${r.source === 'zoho_people' ? 'Zoho People' : 'Zoho Analytics'} (${r.mode}): ${r.rows} lines · ${r.created} new · ${r.updated} updated`)
   const byPerson = {}

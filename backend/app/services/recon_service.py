@@ -84,7 +84,8 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
     for fl in db.query(ForecastLine).filter(ForecastLine.sow_id.in_(sow_ids or {-1})):
         forecast[(fl.sow_id, fl.employee_id)] = fl
 
-    # actuals per (employee, sow): billable hours are Approved only; logged hours and dates count every status
+    # actuals per (employee, sow): billable hours are Approved only. For the defaulter check a day counts once it is
+    # submitted (Approved or Pending); Not Submitted days are not submitted, so they are still missing.
     def _blank():
         return {"hours": 0.0, "logged_hours": 0.0, "unapproved": defaultdict(float), "dates": set(), "job_codes": set(),
                 "team": None, "managers": set()}
@@ -93,12 +94,13 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
         if t.sow_id is None:
             continue
         a = actual[(t.employee_id, t.sow_id)]
-        a["logged_hours"] += t.hours
+        if t.approval_status != "Not Submitted":
+            a["logged_hours"] += t.hours
+            a["dates"].add(t.work_date)
         if approved(t):
             a["hours"] += t.hours
         else:
             a["unapproved"][t.approval_status] += t.hours
-        a["dates"].add(t.work_date)
         a["job_codes"].add(t.job_code or "")
         a["team"] = a["team"] or t.team
         if t.approving_manager:
@@ -127,7 +129,7 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
         leave_days = leaves.get(emp_id, 0.0)
         expected = max(len(wdays) - leave_days, 0)
         actual_days = a["hours"] / hpd
-        logged_days = a["logged_hours"] / hpd
+        submitted_days = a["logged_hours"] / hpd
         unapproved = {st: h / hpd for st, h in a["unapproved"].items()}
         fc_days = float((fl.mandays or {}).get(month, 0)) if fl else 0.0
         bill = fl.bill_rate_day if fl else 0.0
@@ -139,7 +141,7 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
             "role": fl.role if fl else None, "job_codes": sorted(a["job_codes"]), "approving_managers": sorted(a["managers"]),
             "working_days": len(wdays), "holidays": hols, "leave_days": leave_days, "expected_days": r2(expected),
             "forecast_days": r2(fc_days), "actual_hours": r2(a["hours"]), "actual_days": r2(actual_days),
-            "variance_days": r2(actual_days - fc_days), "logged_days": r2(logged_days),
+            "variance_days": r2(actual_days - fc_days), "submitted_days": r2(submitted_days),
             "pending_days": r2(unapproved.get("Pending", 0.0)), "not_submitted_days": r2(unapproved.get("Not Submitted", 0.0)),
             "unapproved_days": r2(sum(unapproved.values())), "bill_rate_day": bill, "cost_rate_day": cost_rate,
             "invoiceable_value": r2(actual_days * bill), "cost": r2(actual_days * cost_rate),
@@ -149,9 +151,9 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
         for st, d in sorted(unapproved.items()):
             unapproved_time.append({"staff_name": line["staff_name"], "emp_code": line["emp_code"], "sow_number": line["sow_number"],
                                     "status": st, "days": r2(d)})
-        if emp_id in roster_emp_ids and logged_days + 0.001 < expected:
+        if emp_id in roster_emp_ids and submitted_days + 0.001 < expected:
             defaulters.append({"staff_name": line["staff_name"], "emp_code": line["emp_code"], "sow_number": line["sow_number"],
-                               "expected_days": line["expected_days"], "logged_days": line["logged_days"],
+                               "expected_days": line["expected_days"], "logged_days": line["submitted_days"],
                                "missing_dates": missing_dates[:31]})
 
     logged_emp = {t.employee_id for t in ts_account}
