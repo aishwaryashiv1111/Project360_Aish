@@ -57,7 +57,7 @@ def audit_rows(entity_like):
     from app.db import SessionLocal
     from app.models import AuditLog
     with SessionLocal() as db:
-        return [(a.action, a.entity, a.detail) for a in db.query(AuditLog).all() if entity_like in (a.entity or "").lower()]
+        return [(a.action, a.entity, a.detail) for a in db.query(AuditLog).order_by(AuditLog.id).all() if entity_like in (a.entity or "").lower()]
 
 
 # ---- criterion 1: upload leave sheet, report rows/created/updated/skipped with row number and reason
