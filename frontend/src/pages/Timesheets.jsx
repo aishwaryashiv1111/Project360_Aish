@@ -217,7 +217,7 @@ function Roster() {
           { h: '', r: (r) => <div className="row"><button className="sm" onClick={() => setShow(r)}>Edit</button>
             <button className="sm danger" onClick={async () => { await act(() => api.del(`/roster/${r.id}`), 'Removed'); reload() }}>Remove</button></div> }]} />
       </div>
-      {show && show !== 'emp' && <FormModal title={show === 'new' ? 'Add to roster' : 'Edit roster entry'} initial={show === 'new' ? {} : { ...show, job_name: show.job_name || show.job_code, account_id: show.client_name ? show.account_id : null }} onClose={() => setShow(null)}
+      {show && show !== 'emp' && <FormModal title={show === 'new' ? 'Add to roster' : 'Edit roster entry'} initial={show === 'new' ? {} : show} onClose={() => setShow(null)}
         fields={[{ k: 'account_id', label: 'Account', type: 'select', num: true, required: true, options: opts(accounts) },
           { k: 'employee_id', label: 'Employee', type: 'select', num: true, required: true, options: opts(emps, (e) => `${e.name} (${e.emp_code})`) },
           { k: 'sow_id', label: 'SOW', type: 'select', num: true, options: opts(sows, (s) => `${s.number} · ${s.account}`) }, { k: 'team', label: 'Team' },
