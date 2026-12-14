@@ -110,6 +110,34 @@ async def upload_ctr(file: UploadFile = File(...), db: Session = Depends(get_db)
     return result
 
 
+# ---------------- leave sheet and holiday calendar uploads (E07-S05)
+async def _reference_upload(kind: str, file: UploadFile, db: Session, user) -> dict:
+    from ..services import reference_upload as ru
+    raw = await file.read()
+    try:
+        rows = ru.read_table(raw, file.filename)
+        result = (ru.upload_leaves if kind == "Leave" else ru.upload_holidays)(db, rows)
+    except ru.UploadError as e:
+        db.rollback()
+        raise HTTPException(422, str(e))
+    audit(db, user, "upload", kind, None, {"file": file.filename, "rows": result["rows"], "created": result["created"],
+                                            "updated": result["updated"], "skipped": len(result["skipped"])})
+    db.commit()
+    return result
+
+
+@router.post("/leaves/upload")
+async def upload_leaves(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    """Leave sheet (.xlsx or CSV): Employee ID (or Zoho ID or Email), Date (or From and To), Days, Leave Type."""
+    return await _reference_upload("Leave", file, db, user)
+
+
+@router.post("/holidays/upload")
+async def upload_holidays(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    """Holiday calendar (.xlsx or CSV): Location, Date, Name."""
+    return await _reference_upload("Holiday", file, db, user)
+
+
 @router.post("/timesheets/sync")
 def sync(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
     source = data.get("source", "zoho_people")
