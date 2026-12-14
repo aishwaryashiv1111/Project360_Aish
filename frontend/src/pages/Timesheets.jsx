@@ -236,30 +236,64 @@ function Roster() {
 function JobCodes() {
   const [rows, reload] = useLoad('/job-codes')
   const [sows] = useLoad('/sows')
+  const [accounts] = useLoad('/crm/accounts')
+  const [unmapped, reloadUnmapped] = useLoad('/job-codes/unmapped')
   const [show, setShow] = useState(null)
+  const [report, setReport] = useState(null)
+  const { user } = useApp()
   const act = useAction()
+  const canEdit = ['admin', 'pmo'].includes(user.role)
+  const uploadMap = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return
+    const r = await act(() => api.upload('/job-codes/upload', f)); if (!r) return
+    setReport(r); reload(); reloadUnmapped()
+  }
   return (
     <>
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-        <span className="muted">Map each Zoho People job code to a SOW and team once. Every CTR line is then tagged automatically (no more manual SOW/team columns).</span>
-        <button className="primary" onClick={() => setShow('new')}>Add mapping</button>
+        <span className="muted">Map each Zoho job to a SOW and client work item once. Every timesheet line is then tagged automatically.</span>
+        {canEdit && <div className="row">
+          <label className="btn">Upload job-code map<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={uploadMap} /></label>
+          <button className="primary" onClick={() => setShow('new')}>Add mapping</button>
+        </div>}
       </div>
+      <p className="small muted">Upload columns: Job, Project, Client, SOW, Work item code, Budget group, Description, WBS, CC, AUC, Day rate.
+        Job codes match whatever the spaces or case. Fill Project and Client for generic jobs such as Development or HLD; the most specific row wins.
+        Client names match the account name or a client name added under Admin → Client names.</p>
+      {report && <div className="card">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h2 style={{ margin: 0 }}>Upload: {report.rows} rows · {report.created} new · {report.updated} updated · {report.skipped.length} skipped · {report.mapped_lines} timesheet lines mapped{report.held_lines ? ` · ${report.held_lines} held (month signed off or invoiced)` : ''}</h2>
+          <button className="sm" onClick={() => setReport(null)}>Close</button>
+        </div>
+        {report.skipped.length > 0 && <Table rows={report.skipped} cols={[{ h: 'Row', n: 1, k: 'row' }, { h: 'Reason', k: 'reason' }]} />}
+      </div>}
       <div className="card flush">
-        <Table rows={rows} cols={[{ h: 'Job code', r: (j) => <span className="mono">{j.job_code}</span> }, { h: 'SOW', k: 'sow_number' }, { h: 'Team', k: 'team' },
+        <Table rows={rows} cols={[{ h: 'Job', r: (j) => <span className="mono">{j.job_name || j.job_code}</span> }, { h: 'Project', r: (j) => j.project_name || 'Any' },
+          { h: 'Client', r: (j) => j.client_name ? <>{j.client_name}{j.client_name !== j.account && <div className="small muted">{j.account}</div>}</> : 'Any' },
+          { h: 'SOW', k: 'sow_number' }, { h: 'Team', k: 'team' },
           { h: 'Client work item', r: (j) => j.client_code ? <><span className="mono">{j.client_code}</span><div className="small muted">{j.budget_group}</div></> : '—' },
           { h: 'Rate', n: 1, r: (j) => (j.bill_rate_day ? fmt.num(j.bill_rate_day, 2) : '—') },
-          { h: '', r: (j) => <div className="row"><button className="sm" onClick={() => setShow(j)}>Edit</button>
-            <button className="sm danger" onClick={async () => { await act(() => api.del(`/job-codes/${j.id}`), 'Removed'); reload() }}>Remove</button></div> }]} />
+          ...(canEdit ? [{ h: '', r: (j) => <div className="row"><button className="sm" onClick={() => setShow(j)}>Edit</button>
+            <button className="sm danger" onClick={async () => { await act(() => api.del(`/job-codes/${j.id}`), 'Removed'); reload() }}>Remove</button></div> }] : [])]} />
       </div>
-      {show && <FormModal title="Job code mapping" wide initial={show === 'new' ? {} : show} onClose={() => setShow(null)}
-        fields={[{ k: 'job_code', label: 'Job code (exactly as in Zoho People)', required: true },
+      <div className="card flush">
+        <h2 style={{ padding: '14px 18px 0' }}>Unmapped timesheet lines ({unmapped?.length ?? 0})</h2>
+        <Table rows={unmapped} empty="Every timesheet line maps to a SOW" cols={[{ h: 'Person', r: (u) => <>{u.staff_name}<div className="small muted">{u.emp_code}</div></> },
+          { h: 'Job', r: (u) => <span className="mono">{u.job_code}</span> }, { h: 'Project', r: (u) => u.project_description || '—' }, { h: 'Client', r: (u) => u.client_name || '—' },
+          { h: 'Dates', r: (u) => `${fmt.date(u.from)} to ${fmt.date(u.to)}` }, { h: 'Days', n: 1, r: (u) => fmt.num(u.days, 2) },
+          { h: 'Why', r: (u) => <span className="small">{u.reason}</span> }]} />
+      </div>
+      {show && <FormModal title="Job code mapping" wide initial={show === 'new' ? {} : { ...show, job_name: show.job_name || show.job_code, account_id: show.client_name ? show.account_id : null }} onClose={() => setShow(null)}
+        fields={[{ k: 'job_name', label: 'Job (as in Zoho People)', required: true },
           { k: 'sow_id', label: 'SOW', type: 'select', num: true, required: true, options: opts(sows, (s) => `${s.number} · ${s.title}`) }, { k: 'team', label: 'Team' },
+          { k: 'project_name', label: 'Project (only for generic jobs)', help: 'Empty = any project' },
+          { k: 'account_id', label: 'Client (only for generic jobs)', type: 'select', num: true, options: opts(accounts), help: 'Empty = any client' },
           { k: 'client_code', label: 'Client project code / defect / PBI', placeholder: 'e.g. STLVF-2003', help: 'Shown in the client timesheet pack' },
           { k: 'budget_group', label: 'Budget group', placeholder: 'e.g. Test Management' }, { k: 'description', label: 'Description' },
           { k: 'comments', label: 'Additional comments' }, { k: 'client_lead', label: 'Client PM / lead' },
           { k: 'bill_rate_day', label: 'Day rate for this work item', type: 'number', help: 'Empty = the person’s forecast rate' },
           { k: 'wbs', label: 'WBS' }, { k: 'cost_centre', label: 'Cost centre (CC)' }, { k: 'auc', label: 'AUC' }, { k: 'item_status', label: 'Status' }]}
-        onSubmit={async (v) => { await act(() => (show === 'new' ? api.post('/job-codes', v) : api.put(`/job-codes/${show.id}`, v)), 'Saved'); setShow(null); reload() }} />}
+        onSubmit={async (v) => { await act(() => (show === 'new' ? api.post('/job-codes', v) : api.put(`/job-codes/${show.id}`, v)), 'Saved'); setShow(null); reload(); reloadUnmapped() }} />}
     </>
   )
 }

@@ -344,6 +344,12 @@ class JobCodeMap(Model):
     auc: Mapped[str | None] = mapped_column(String(60))
     item_status: Mapped[str | None] = mapped_column(String(40))
     bill_rate_day: Mapped[float | None] = mapped_column(Float)  # rate for this work item; empty = the person's forecast rate
+    # E07-S07: a generic job name ('Development') maps by job + project + client. job_code stays the unique key; on an
+    # uploaded row job_name is the job as written, and project_name / account_id (client) narrow the match when set.
+    job_name: Mapped[str | None] = mapped_column(String(120))
+    project_name: Mapped[str | None] = mapped_column(String(300))
+    client_name: Mapped[str | None] = mapped_column(String(200))  # client as written in the upload
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))  # client resolved by name or alias
 
 
 class Timesheet(Model):
@@ -364,6 +370,16 @@ class Timesheet(Model):
     external_id: Mapped[str | None] = mapped_column(String(80), index=True)
     client_name: Mapped[str | None] = mapped_column(String(200))  # Zoho Analytics timelog 'Client Name' (E07-S06)
     job_description: Mapped[str | None] = mapped_column(String(300))  # timelog 'Description(Job)'
+    # the work item (job_code_maps.id) it matched (E07-S07); no foreign key, so a mapping can still be removed
+    job_code_map_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class ClientAlias(Model):
+    """A client-name variant used in Zoho People / Analytics ('Vodafone Group') for an account (E07-S07). Project 360
+    data: the Zoho CRM account itself is never changed."""
+    __tablename__ = "client_aliases"
+    alias: Mapped[str] = mapped_column(String(200), unique=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
 
 
 class Leave(Model):

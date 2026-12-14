@@ -247,7 +247,8 @@ def ingest_ctr(db: Session, rows: list[dict], source: str) -> dict:
     """Upsert CTR lines; map to employees by code/name and to SOW+team by job code."""
     emps_code = {e.emp_code.lower(): e for e in db.query(Employee).all()}
     emps_name = unique_names(emps_code.values())
-    maps = {m.job_code.strip().lower(): m for m in db.query(JobCodeMap).all()}
+    from ..services.job_code_map import Matcher
+    matcher = Matcher(db)  # job code (any spacing or case), then project and client (E07-S07)
     created = updated = unknown_staff = 0
     for r in rows:
         emp = emps_code.get((r.get("emp_code") or "").lower()) or emps_name.get((r.get("staff_name") or "").lower())
@@ -258,13 +259,13 @@ def ingest_ctr(db: Session, rows: list[dict], source: str) -> dict:
         if len(ext) > 80:
             ext = "h:" + hashlib.sha1(ext.encode()).hexdigest()
         ts = db.query(Timesheet).filter(Timesheet.external_id == ext).first()
-        m = maps.get((r.get("job_code") or "").strip().lower())
+        m = matcher.match_line(r)
         fields = dict(employee_id=emp.id if emp else None, staff_name=r.get("staff_name") or (emp.name if emp else "?"),
                       emp_code=r.get("emp_code") or (emp.emp_code if emp else None), work_date=r["work_date"], hours=float(r["hours"]),
                       job_code=r.get("job_code"), project_description=r.get("project_description"),
                       approving_manager=r.get("approving_manager"), approval_status=status, client_name=r.get("client_name"),
                       job_description=r.get("job_description"), sow_id=m.sow_id if m else None, team=m.team if m else None,
-                      source=source, external_id=ext)
+                      job_code_map_id=m.id if m else None, source=source, external_id=ext)
         if ts:
             for k, v in fields.items():
                 setattr(ts, k, v)
