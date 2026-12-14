@@ -144,6 +144,10 @@ export function InvoiceTrackerImport({ onDone }) {
         <Table rows={Object.entries(rep.totals).map(([cur, t]) => ({ cur, ...t }))} empty="Nothing imported" cols={[
           { h: 'Currency', k: 'cur' }, { h: 'Net', r: (t) => fmt.money(t.net, t.cur) }, { h: 'VAT', r: (t) => fmt.money(t.vat, t.cur) },
           { h: 'Gross', r: (t) => fmt.money(t.gross, t.cur) }, { h: 'Paid', r: (t) => fmt.money(t.paid, t.cur) }]} />
+        {(rep.imported || []).length > 0 && <>
+          <h3 style={{ marginTop: 14 }}>Imported</h3>
+          <Table rows={rep.imported} cols={[{ h: 'Row', k: 'row' }, { h: 'Invoice', k: 'number' }, { h: 'Result', k: 'action' }, { h: 'Filed under SOW', k: 'sow_number' }]} />
+        </>}
         {rep.skipped.length > 0 && <>
           <h3 style={{ marginTop: 14 }}>Skipped rows</h3>
           <Table rows={rep.skipped} cols={[{ h: 'Row', k: 'row' }, { h: 'Reason', k: 'reason' }]} />

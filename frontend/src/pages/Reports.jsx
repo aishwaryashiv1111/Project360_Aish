@@ -110,7 +110,7 @@ export default function Reports() {
           <div className="card flush"><h2>Unbilled completed milestones</h2><Table rows={rec.unbilled_milestones} cols={[{ h: 'SOW', k: 'sow_number' }, { h: 'Milestone', k: 'milestone' },
             { h: 'Amount', n: 1, r: (x) => fmt.money(x.amount, x.currency) }]} /></div>
           <div className="card flush"><h2>Open invoices</h2><Table rows={rec.invoices} cols={[{ h: 'Invoice', k: 'number' }, { h: 'Total', n: 1, r: (x) => fmt.money(x.total, x.currency) },
-            { h: 'Due', r: (x) => fmt.date(x.due_date) }, { h: 'Overdue', n: 1, r: (x) => `${x.days_overdue} d` }]} /></div>
+            { h: 'Balance due', n: 1, r: (x) => fmt.money(x.balance_due ?? x.total, x.currency) }, { h: 'Due', r: (x) => fmt.date(x.due_date) }, { h: 'Overdue', n: 1, r: (x) => `${x.days_overdue} d` }]} /></div>
           <div className="card flush"><h2>POs not yet received</h2><Table rows={rec.pending_pos} cols={[{ h: 'SOW', k: 'sow_number' }, { h: 'Amount', n: 1, r: (x) => fmt.money(x.amount, x.currency) },
             { h: 'Waiting', n: 1, r: (x) => `${x.days_waiting} d` }, { h: 'Follow-up', r: (x) => <span className={x.overdue_follow_up ? 'badge red' : ''}>{fmt.date(x.next_follow_up)}</span> }]} /></div>
         </div>

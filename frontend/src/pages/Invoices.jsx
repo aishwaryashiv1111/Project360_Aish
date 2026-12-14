@@ -20,6 +20,7 @@ export default function Invoices() {
   const create = async (req, okMsg) => {
     try { const inv = await act(() => api.post(req.path, req.body || {}), okMsg); refresh(); setOpen(inv.id) } catch (e) {
       if (/No received PO/.test(e.message) && ['finance', 'admin'].includes(user.role)) setOverride(req)
+      if (/already billed in the invoice tracker/.test(e.message) && ['finance', 'admin'].includes(user.role)) setOverride({ ...req, history: e.message })
     }
   }
   const open$ = (rows || []).filter((i) => !['Paid', 'Cancelled'].includes(i.status))
@@ -67,9 +68,12 @@ export default function Invoices() {
         </div>
       )}
       {open && <InvoiceModal id={open} onClose={() => { setOpen(null); refresh() }} />}
-      {override && <FormModal title="Invoice without a received PO" submitLabel="Create with override" onClose={() => setOverride(null)}
-        fields={[{ k: 'reason', label: 'Reason (recorded on the invoice and in the audit log)', type: 'textarea', required: true, full: true }]}
-        onSubmit={async (v) => { const req = override; setOverride(null); await create({ ...req, body: { ...(req.body || {}), override_reason: v.reason } }, 'Invoice drafted with Finance override')         }} />}
+      {override && <FormModal title={override.history ? 'Month already billed in the invoice tracker' : 'Invoice without a received PO'} submitLabel="Create with override" onClose={() => setOverride(null)}
+        fields={[{ k: 'reason', label: 'Reason (recorded on the invoice and in the audit log)', type: 'textarea', required: true, full: true, help: override.history }]}
+        onSubmit={async (v) => {
+          const { history, ...req } = override; setOverride(null)
+          await create({ ...req, body: { ...(req.body || {}), [history ? 'history_override_reason' : 'override_reason']: v.reason } }, 'Invoice drafted with Finance override')
+        }} />}
     </>
   )
 }
@@ -92,7 +96,7 @@ function InvoiceModal({ id, onClose }) {
       </div>
       {['Draft', 'Milestone Submitted', 'GRN Approved'].includes(i.status) && !i.accounting_id && <div className="row" style={{ marginBottom: 12 }}>
         <button className="sm" onClick={() => setStep('details')}>Invoice number and register details</button></div>}
-      {i.override_reason && <div className="alert">{i.status === 'Cancelled' ? i.override_reason : <>Raised without a received PO. Reason: {i.override_reason}</>}</div>}
+      {i.override_reason && <div className="alert">{i.status === 'Cancelled' ? i.override_reason : <>Finance override: {i.override_reason}</>}</div>}
       <div className="card" style={{ marginBottom: 12, padding: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           {i.accounting_id ? <span>Posted to <b>{ACC[i.accounting_system]}</b> as <b>{i.accounting_number}</b> · status {i.accounting_status || '—'}

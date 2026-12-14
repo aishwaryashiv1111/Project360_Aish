@@ -10,13 +10,14 @@ Inv From / Inv To -> period_from / period_to, Rate and Days/Hrs -> one invoice l
 subtotal / tax / total, Paid Amount / Paid Date -> amount_paid / paid_date, Comments -> client_reference,
 PO Number -> the received PO when Project 360 has it, else kept on the line.
 
-An invoice needs a SOW (sow_id and project_id are required): the SOW of the PO number when it is the account's,
-else the latest SOW billed to the same bill-to company, else the account's latest SOW. No SOW: the row is skipped.
+An invoice needs a SOW (sow_id and project_id are required): the SOW of the PO number when it is the account's;
+else the one SOW in the account's entity and currency billed to the same bill-to company, else the one such SOW
+of the account. None, or more than one: the row is skipped with the reason. Currency and entity come from the SOW.
 Accounts are never created here: Zoho CRM owns them.
 """
 import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -31,6 +32,7 @@ COLUMNS = {
     "gross": "Gross Invoice Amount", "paid": "Paid Amount", "paid_date": "Paid Date", "comments": "Comments", "po": "PO Number",
 }
 REQUIRED = ["bu", "number", "company", "net"]
+MAX_BYTES = 10 * 1024 * 1024
 
 
 class TrackerImportError(ValueError):
@@ -138,6 +140,8 @@ def _resolve(db: Session, bu: str | None, company: str | None) -> tuple[Account,
 
 
 def _sow_for(db: Session, acc: Account, bt: BillToCompany | None, po_text: str | None) -> tuple[Sow, PurchaseOrder | None]:
+    """The SOW to file the invoice under. The file has no currency, so a guessed SOW must bill in the account's
+    entity and its currency (e.g. UK / GBP); when more than one qualifies the row needs a PO number we hold."""
     project_ids = [p.id for p in db.query(Project).filter(Project.account_id == acc.id)]
     if not project_ids:
         raise RowError(f"No project or SOW for {acc.name} in Project 360 to file the invoice under")
@@ -146,17 +150,23 @@ def _sow_for(db: Session, acc: Account, bt: BillToCompany | None, po_text: str |
             sow = db.get(Sow, po.sow_id)
             if sow and sow.project_id in project_ids:
                 return sow, po
-    sows = db.query(Sow).filter(Sow.project_id.in_(project_ids))
-    sow = (sows.filter(Sow.bill_to_id == bt.id).order_by(Sow.id.desc()).first() if bt else None) or sows.order_by(Sow.id.desc()).first()
-    if not sow:
-        raise RowError(f"No SOW for {acc.name} in Project 360 to file the invoice under")
-    return sow, None
+    entity = db.query(Entity).filter(Entity.code == acc.entity_code).first()
+    currency = entity.currency if entity else None
+    fits = [s for s in db.query(Sow).filter(Sow.project_id.in_(project_ids), Sow.status != "Cancelled").order_by(Sow.id)
+            if s.entity_code == acc.entity_code and s.currency == currency]
+    same_bt = [s for s in fits if bt and s.bill_to_id == bt.id]
+    pick = same_bt if same_bt else fits
+    if len(pick) == 1:
+        return pick[0], None
+    if not pick:
+        raise RowError(f"No {acc.entity_code} / {currency} SOW for {acc.name} in Project 360 to file the invoice under")
+    raise RowError(f"{len(pick)} SOWs of {acc.name} could hold this invoice: put a PO number Project 360 holds in the PO Number column")
 
 
 def import_tracker(db: Session, rows: list[tuple[int, dict, set]]) -> dict:
     from .client_outputs import tax_for
     created = updated = 0
-    skipped, seen, totals = [], {}, {}
+    skipped, seen, totals, done = [], {}, {}, []
     for n, cells, formulas in rows:
         try:
             number = _text(cells.get("number"))
@@ -168,6 +178,8 @@ def import_tracker(db: Session, rows: list[tuple[int, dict, set]]) -> dict:
             vat = _amount(cells, formulas, "vat")
             gross = _amount(cells, formulas, "gross", blank=None)
             gross = r2(net + vat) if gross is None else gross  # formula with no cached value: Net + VAT
+            if abs(gross - (net + vat)) > 0.01:  # the register writes Gross as =Net+VAT, so it must hold
+                raise RowError(f"Gross {gross:,.2f} is not Net + VAT ({r2(net + vat):,.2f})")
             paid = _amount(cells, formulas, "paid", blank=None)
             rate = _amount(cells, formulas, "rate", blank=None)
             days = _amount(cells, formulas, "days", blank=None)
@@ -186,6 +198,7 @@ def import_tracker(db: Session, rows: list[tuple[int, dict, set]]) -> dict:
         tax_name, _ = tax_for(bt, entity)
         balance = r2(gross - (paid or 0))
         fully_paid = balance <= 0.005 and ((paid or 0) > 0 or paid_on is not None)
+        terms = entity.payment_terms_days if entity and entity.payment_terms_days is not None else 30
         line = {"description": LINE_DESCRIPTION, "amount": net}
         if rate is not None or days is not None:
             line.update(quantity=days, unit="days", rate=rate)
@@ -199,18 +212,24 @@ def import_tracker(db: Session, rows: list[tuple[int, dict, set]]) -> dict:
             currency=sow.currency, entity_code=sow.entity_code, subtotal=net, tax_name=tax_name,
             tax_rate=r2(vat * 100 / net) if net else 0.0, tax=vat, total=gross, lines=[line],
             status="Paid" if fully_paid else "Submitted", issue_date=issued, paid_date=paid_on,
+            due_date=issued + timedelta(days=terms) if issued else None,
             amount_paid=paid, balance_due=0.0 if fully_paid else balance,
             period_from=p_from, period_to=p_to, bill_to_id=bt.id if bt else None, bill_to_name=_text(cells.get("company")),
             client_reference=_text(cells.get("comments")),
         )
+        if inv and inv.status == "Paid" and not fully_paid:  # a payment already recorded is not undone by an older file
+            for k in ("status", "paid_date", "amount_paid", "balance_due"):
+                fields.pop(k)
         if inv:
             for k, v in fields.items():
                 setattr(inv, k, v)
             updated += 1
+            done.append({"row": n, "number": number, "action": "updated", "sow_number": sow.number})
         else:
             db.add(Invoice(number=number, **fields))  # no events: history is not a new invoice for webhooks or posting
             created += 1
+            done.append({"row": n, "number": number, "action": "created", "sow_number": sow.number})
         t = totals.setdefault(sow.currency, {"net": 0.0, "vat": 0.0, "gross": 0.0, "paid": 0.0})
         t["net"], t["vat"], t["gross"], t["paid"] = r2(t["net"] + net), r2(t["vat"] + vat), r2(t["gross"] + gross), r2(t["paid"] + (paid or 0))
     db.flush()
-    return {"rows": len(rows), "created": created, "updated": updated, "skipped": skipped, "totals": totals}
+    return {"rows": len(rows), "created": created, "updated": updated, "skipped": skipped, "imported": done, "totals": totals}

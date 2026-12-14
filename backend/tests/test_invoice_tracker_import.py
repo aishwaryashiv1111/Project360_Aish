@@ -14,6 +14,7 @@ from app.main import app
 HEADERS = ["BU ID", "Invoice Number", "Company Name", "Invoice Date", "Inv From", "Inv To", "Rate", "Days/Hrs",
            "Net Invoice Amount", "VAT", "Gross Invoice Amount", "Paid Amount", "Paid Date", "Comments", "PO Number"]
 DEMO_PO = "ARIBA-PO-4500981234"  # the demo Vodafone UK PO in seed.py
+TRE_PO = "3006440423"  # the demo TRE SOW's PO
 
 
 def row(bu, number, company, net, vat, gross=None, paid=None, paid_on=None, rate=None, days=None, comment=None, po=None,
@@ -28,11 +29,13 @@ ROWS = [
     row("BU022", "TSTH0001", "Vodafone Ltd", 5000, 1000, None, 6000, date(2026, 6, 30), 500, 10, "TST SOW 1", DEMO_PO),  # gross: formula
     row("BU022", "TSTH0002", "Vodafone Procurement Company S.a r.l.", 1234.56, 0, 1234.56, 234.56, date(2026, 6, 15),
         comment="TST note 2", po="TST-PO-777"),
-    row(None, "TSTH0003", "Vodafone Ltd", 800, 160, 960, comment="TST note 3", po="TST note 3"),  # no BU ID: found by company
+    row(None, "TSTH0003", "Vodafone Ltd", 800, 160, 960, comment="TST note 3", po=TRE_PO),  # no BU ID: found by company
     row("BU999", "TSTH0004", "Vodafone Ltd", 100, 20, 120),  # unknown BU ID
     row("BU022", "TSTH0005", "Unknown Company Ltd", 100, 20, 120),  # unknown company
     row("BU022", None, "Vodafone Ltd", 100, 20, 120),  # no invoice number
     row("BU022", "TSTH0006", "Vodafone Ltd", "abc", 20, 120),  # net not a number
+    row("BU022", "TSTH0007", "Vodafone Ltd", 100, 20, 120),  # two Vodafone Ltd SOWs and no PO: cannot pick one
+    row("BU022", "TSTH0008", "Vodafone Ltd", 100, 20, 150, po=DEMO_PO),  # gross is not net + VAT
 ]
 IMPORTED = {"TSTH0001", "TSTH0002", "TSTH0003"}
 FILE_TOTALS = {"net": 7034.56, "vat": 1160.0, "gross": 8194.56, "paid": 6234.56}  # the three importable rows
@@ -107,9 +110,11 @@ def _inv(number):
 # ---------------------------------------------------------------- 1. the report
 def test_report_counts_and_skipped_rows(first):
     rep = first["report"]
-    assert rep["rows"] == 7 and rep["created"] == 3 and rep["updated"] == 0
+    assert rep["rows"] == 9 and rep["created"] == 3 and rep["updated"] == 0
     skipped = {s["row"]: s["reason"] for s in rep["skipped"]}
-    assert set(skipped) == {5, 6, 7, 8}
+    assert set(skipped) == {5, 6, 7, 8, 9, 10}
+    assert "SOWs" in skipped[9] and "PO number" in skipped[9]
+    assert "Net + VAT" in skipped[10]
     assert "BU999" in skipped[5]
     assert "Unknown Company Ltd" in skipped[6]
     assert "invoice number" in skipped[7].lower()
@@ -134,19 +139,67 @@ def test_row_fields_are_imported(first):
         assert db.get(Account, db.get(Project, _inv("TSTH0003").project_id).account_id).bu_id == "BU022"
 
 
+def test_receivables_use_the_balance_due(first):
+    from app.db import SessionLocal
+    from app.services import report_service
+    with SessionLocal() as db:
+        items = {x["number"]: x for x in report_service.receivables(db)["invoices"]}
+    assert items["TSTH0002"]["balance_due"] == 1000 and items["TSTH0003"]["balance_due"] == 960
+    assert "TSTH0001" not in items  # paid
+
+
+def test_due_date_from_payment_terms(first):
+    from datetime import timedelta
+    from app.db import SessionLocal
+    from app.models import Entity
+    inv = _inv("TSTH0003")
+    with SessionLocal() as db:
+        terms = db.query(Entity).filter(Entity.code == inv.entity_code).one().payment_terms_days
+    assert inv.due_date == inv.issue_date + timedelta(days=terms)
+
+
+def test_sow_is_reported_and_matches_currency(first):
+    from app.db import SessionLocal
+    from app.models import PurchaseOrder, Sow
+    done = {x["number"]: x for x in first["report"]["imported"]}
+    with SessionLocal() as db:
+        demo_sow = db.get(Sow, db.query(PurchaseOrder).filter(PurchaseOrder.po_number == DEMO_PO).one().sow_id)
+        vpc_sow = db.get(Sow, _inv("TSTH0002").sow_id)
+    assert done["TSTH0001"]["sow_number"] == demo_sow.number and done["TSTH0001"]["action"] == "created"
+    assert done["TSTH0002"]["sow_number"] == vpc_sow.number and vpc_sow.bill_to_id == _inv("TSTH0002").bill_to_id
+    assert {_inv(n).currency for n in IMPORTED} == {"GBP"}
+
+
+def test_paid_total_in_the_database(first):
+    from app.db import SessionLocal
+    from app.models import Invoice
+    with SessionLocal() as db:
+        invs = db.query(Invoice).filter(Invoice.number.in_(IMPORTED)).all()
+        assert round(sum(i.amount_paid or 0 for i in invs), 2) == FILE_TOTALS["paid"]
+
+
 def test_reupload_updates_by_invoice_number(c, first):
     rows = [list(r) for r in ROWS[:3]]
     rows[1][11] = 1234.56  # TSTH0002 now fully paid
+    rows.append(row("BU022", "TSTH0009", "Vodafone Procurement Company S.a r.l.", 50, 0, 50, on=date(2026, 4, 30),
+                    start=date(2026, 4, 1), end=date(2026, 4, 30)))  # a new one in the same file
     r = upload(c, login(c, "finance"), workbook(rows))
     assert r.status_code == 200, r.text
     rep = r.json()
-    assert rep["created"] == 0 and rep["updated"] == 3 and rep["skipped"] == []
+    assert rep["created"] == 1 and rep["updated"] == 3 and rep["skipped"] == []
     b = _inv("TSTH0002")
     assert b.status == "Paid" and b.amount_paid == 1234.56 and b.balance_due == 0
     from app.db import SessionLocal
     from app.models import Invoice
     with SessionLocal() as db:
-        assert db.query(Invoice).filter(Invoice.number.in_(IMPORTED)).count() == 3
+        assert db.query(Invoice).filter(Invoice.number.in_(IMPORTED | {"TSTH0009"})).count() == 4
+
+
+def test_reupload_does_not_unpay_a_paid_invoice(c, first):
+    r = upload(c, login(c, "finance"), workbook([ROWS[1]], ()))  # the older file: TSTH0002 part paid
+    assert r.json()["updated"] == 1
+    b = _inv("TSTH0002")
+    assert b.status == "Paid" and b.amount_paid == 1234.56 and b.balance_due == 0
 
 
 def test_invoice_raised_in_project360_is_not_overwritten(c, first):
@@ -222,6 +275,7 @@ def test_register_export_lists_imported_invoices_in_the_same_layout(c, first):
     b = got["TSTH0002"]
     assert b[2] == "Vodafone Procurement Company S.a r.l." and b[13] == "TST note 2" and b[14] == "TST-PO-777"
     c3 = got["TSTH0003"]
+    assert c3[13] == "TST note 3" and c3[14] == TRE_PO
     assert c3[6] is None and c3[7] is None and c3[11] is None and (c3[8], c3[9]) == (800, 160)
 
 
@@ -237,7 +291,79 @@ def test_upload_is_audited(first):
     with SessionLocal() as db:
         log = db.query(AuditLog).filter(AuditLog.entity == "InvoiceTracker").order_by(AuditLog.id).first()
     assert log is not None and log.action == "upload"
-    assert log.detail["file"] == "Invoice_tracker.xlsx" and log.detail["created"] == 3 and log.detail["skipped"] == 4
+    assert log.detail["file"] == "Invoice_tracker.xlsx" and log.detail["created"] == 3 and log.detail["skipped"] == 6
+
+
+def test_large_file_is_rejected(c):
+    r = upload(c, login(c, "finance"), b"0" * (10 * 1024 * 1024 + 1))
+    assert r.status_code == 413 and "10 MB" in r.json()["detail"]
+
+
+def test_history_is_left_out_of_payment_sync(first, monkeypatch):
+    from app.db import SessionLocal
+    from app.integrations import accounting
+    from app.services import invoice_service
+    asked = []
+    monkeypatch.setattr(accounting, "invoice_status", lambda db, inv: asked.append(inv.number) or {"status": "sent", "paid": False})
+    with SessionLocal() as db:
+        invoice_service.sync_payments(db)
+        db.rollback()
+    assert not set(asked) & IMPORTED
+
+
+# ---------------------------------------------------------------- review: the same month billed twice
+def _guard_setup(db):
+    from app.models import Account, Invoice, Reconciliation, Sow
+    vf = db.query(Account).filter(Account.bu_id == "BU022").one()
+    sow = db.get(Sow, db.query(PurchaseOrder_()).filter_by(po_number=DEMO_PO).one().sow_id)
+    other = db.get(Sow, db.query(PurchaseOrder_()).filter_by(po_number=TRE_PO).one().sow_id)
+    rec = db.query(Reconciliation).filter(Reconciliation.account_id == vf.id, Reconciliation.month == "2026-11").one()
+    rec.status = "Approved"
+    # billed in the tracker across two months (period None), filed under another SOW of the account
+    db.add(Invoice(number="TSTH-GUARD", sow_id=other.id, project_id=other.project_id, kind="History", currency="GBP", entity_code="UK",
+                   subtotal=10, tax=2, total=12, status="Submitted", lines=[], period_from=date(2026, 10, 15), period_to=date(2026, 11, 14)))
+    db.flush()
+    return vf, sow
+
+
+def PurchaseOrder_():
+    from app.models import PurchaseOrder
+    return PurchaseOrder
+
+
+def test_month_billed_in_the_tracker_cannot_be_invoiced_again(first):
+    from fastapi import HTTPException
+    from app.db import SessionLocal
+    from app.models import User
+    from app.services import invoice_service
+    with SessionLocal() as db:
+        vf, sow = _guard_setup(db)
+        fin = db.query(User).filter(User.role == "finance").first()
+        pmo = db.query(User).filter(User.role == "pmo").first()
+        with pytest.raises(HTTPException) as e:
+            invoice_service.invoice_month(db, sow, "2026-11", fin)
+        assert e.value.status_code == 400 and "already billed in the invoice tracker as TSTH-GUARD" in e.value.detail
+        with pytest.raises(HTTPException) as e:
+            invoice_service.invoice_month(db, sow, "2026-11", pmo, history_override_reason="client asked")
+        assert e.value.status_code == 403
+        inv = invoice_service.invoice_month(db, sow, "2026-11", fin, override_reason="PO pending", history_override_reason="tracker row was a credit")
+        assert "TSTH-GUARD" in inv.override_reason and "tracker row was a credit" in inv.override_reason
+        db.rollback()
+
+
+def test_month_billed_in_the_tracker_is_not_unbilled_wip(first):
+    from app.db import SessionLocal
+    from app.models import Project
+    from app.services import report_service
+    with SessionLocal() as db:
+        from app.models import Account
+        vf = db.query(Account).filter(Account.bu_id == "BU022").one()
+        vf_projects = {p.id for p in db.query(Project).filter(Project.account_id == vf.id)}
+        before = [r for r in report_service._wip_rows(db) if r[0] in vf_projects and r[1] == "2026-11"]
+        _guard_setup(db)
+        after = [r for r in report_service._wip_rows(db) if r[0] in vf_projects and r[1] == "2026-11"]
+        db.rollback()
+    assert before and not after
 
 
 def test_not_a_workbook_is_rejected(c):

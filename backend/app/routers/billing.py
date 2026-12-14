@@ -58,7 +58,9 @@ def billable(month: str, db: Session = Depends(get_db), user=Depends(require(*IN
 async def import_tracker(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require("finance"))):
     """Upload the finance Invoice_tracker workbook: past invoices become history (never posted to Books / Xero)."""
     from ..services import invoice_tracker_import as iti
-    raw = await file.read()
+    raw = await file.read(iti.MAX_BYTES + 1)
+    if len(raw) > iti.MAX_BYTES:
+        raise HTTPException(413, "The file is over 10 MB. Upload the invoice tracker sheet only.")
     try:
         result = iti.import_tracker(db, iti.read_tracker(raw))
     except iti.TrackerImportError as e:
@@ -89,8 +91,11 @@ def monthly(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(
     s = get_or_404(db, Sow, int(data.get("sow_id") or 0))
     if not data.get("month"):
         raise HTTPException(422, "month (YYYY-MM) is required")
-    i = invoice_service.invoice_month(db, s, data["month"], user, data.get("override_reason"))
-    audit(db, user, "create", "Invoice", i.id, {"kind": "Monthly", "month": data["month"]})
+    i = invoice_service.invoice_month(db, s, data["month"], user, data.get("override_reason"), data.get("history_override_reason"))
+    detail = {"kind": "Monthly", "month": data["month"]}
+    if data.get("history_override_reason"):
+        detail["history_override_reason"] = data["history_override_reason"]
+    audit(db, user, "create", "Invoice", i.id, detail)
     db.commit()
     return inv_dict(db, i)
 
