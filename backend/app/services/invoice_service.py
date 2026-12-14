@@ -77,7 +77,21 @@ def invoice_milestone(db: Session, ms: Milestone, user: User, override_reason: s
     return inv
 
 
-def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason: str | None = None) -> Invoice:
+def history_invoices_for(db: Session, account_id: int, month: str) -> list[Invoice]:
+    """Invoices imported from the finance invoice tracker (kind History) for the account whose service period
+    overlaps the month. The import may file them under a guessed SOW, so the check is by account, not SOW."""
+    start, end = month_bounds(month)
+    project_ids = [p.id for p in db.query(Project).filter(Project.account_id == account_id)]
+    out = []
+    for i in db.query(Invoice).filter(Invoice.kind == "History", Invoice.status != "Cancelled", Invoice.project_id.in_(project_ids or [-1])):
+        f, t = i.period_from or i.period_to, i.period_to or i.period_from
+        if f and t and f <= end and t >= start:
+            out.append(i)
+    return out
+
+
+def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason: str | None = None,
+                  history_override_reason: str | None = None) -> Invoice:
     """Month-end T&M invoice from the approved reconciliation (actual days x SOW day rate)."""
     project = db.get(Project, sow.project_id)
     rec = db.query(Reconciliation).filter(Reconciliation.account_id == project.account_id, Reconciliation.month == month).first()
@@ -86,6 +100,17 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
     if db.query(Invoice).filter(Invoice.sow_id == sow.id, Invoice.period == month, Invoice.kind == "Monthly",
                                 Invoice.status != "Cancelled").first():
         raise HTTPException(400, f"A {month} invoice already exists for {sow.number}")
+    history = history_invoices_for(db, project.account_id, month)
+    if history:  # E12-S05: the month may already have been billed outside Project 360
+        numbers = ", ".join(i.number or str(i.id) for i in history)
+        if not (history_override_reason or "").strip():
+            raise HTTPException(400, f"{month} for {project.account.name} is already billed in the invoice tracker as {numbers}. "
+                                     "Finance can override with a reason.")
+        if user.role not in ("finance", "admin"):
+            raise HTTPException(403, "Only Finance can invoice a month already billed in the invoice tracker")
+        history_note = f"Billed again despite invoice tracker {numbers}: {history_override_reason.strip()}"
+    else:
+        history_note = None
     from .client_outputs import timesheet_pack
     from ..models import JobCodeMap
     client_items = db.query(JobCodeMap).filter(JobCodeMap.sow_id == sow.id, (JobCodeMap.client_code.isnot(None)) |
@@ -122,13 +147,16 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
         ms.status = "Invoiced"
         extra["milestone_id"] = ms.id
     amount = sum(l["amount"] for l in lines)
-    po = _checks(db, sow, amount, override_reason, user)
-    return _new_invoice(db, sow, "Monthly", lines, month, po, override_reason, **extra)
+    po = _checks(db, sow, amount, override_reason, user)  # the tracker override never waives the PO check
+    saved = "\n".join(x for x in (override_reason, history_note) if x) or None
+    return _new_invoice(db, sow, "Monthly", lines, month, po, saved, **extra)
 
 
 def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
     """Send the validated invoice to Zoho Books / Xero; the accounting system issues the legal invoice number."""
     from ..integrations import accounting
+    if inv.kind == "History":
+        raise HTTPException(400, "Imported from the invoice tracker: history invoices are never posted to Books / Xero")
     if inv.accounting_id:
         raise HTTPException(400, f"Already posted to {accounting.SYSTEMS.get(inv.accounting_system, inv.accounting_system)} as {inv.accounting_number}")
     if inv.status not in ("Draft", "GRN Approved", "Milestone Submitted"):

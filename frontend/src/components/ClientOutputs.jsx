@@ -177,6 +177,38 @@ export function InvoiceRegisterButton() {
   )
 }
 
+// E12-S05: past invoices from the finance Invoice_tracker workbook, kept as history (never posted to Books / Xero)
+export function InvoiceTrackerImport({ onDone }) {
+  const [rep, setRep] = useState(null)
+  const act = useAction()
+  const pick = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return
+    const r = await act(() => api.upload('/invoices/import-tracker', f)); if (!r) return
+    setRep(r); onDone && onDone()
+  }
+  return (
+    <>
+      <label className="btn">Import invoice tracker<input type="file" accept=".xlsx,.xlsm" hidden onChange={pick} /></label>
+      {rep && <Modal title="Invoice tracker imported" wide onClose={() => setRep(null)}>
+        <p className="small">{rep.rows} rows read · {rep.created} created · {rep.updated} updated · {rep.skipped.length} skipped.
+          Imported invoices are history: they are not posted to Zoho Books or Xero.</p>
+        <Table rows={Object.entries(rep.totals).map(([cur, t]) => ({ cur, ...t }))} empty="Nothing imported" cols={[
+          { h: 'Currency', k: 'cur' }, { h: 'Net', r: (t) => fmt.money(t.net, t.cur) }, { h: 'VAT', r: (t) => fmt.money(t.vat, t.cur) },
+          { h: 'Gross', r: (t) => fmt.money(t.gross, t.cur) }, { h: 'Paid', r: (t) => fmt.money(t.paid, t.cur) }]} />
+        {(rep.imported || []).length > 0 && <>
+          <h3 style={{ marginTop: 14 }}>Imported</h3>
+          <Table rows={rep.imported} cols={[{ h: 'Row', k: 'row' }, { h: 'Invoice', k: 'number' }, { h: 'Result', k: 'action' }, { h: 'Filed under SOW', k: 'sow_number' }]} />
+        </>}
+        {rep.skipped.length > 0 && <>
+          <h3 style={{ marginTop: 14 }}>Skipped rows</h3>
+          <Table rows={rep.skipped} cols={[{ h: 'Row', k: 'row' }, { h: 'Reason', k: 'reason' }]} />
+        </>}
+        <div className="modal-actions"><button className="primary" onClick={() => setRep(null)}>Close</button></div>
+      </Modal>}
+    </>
+  )
+}
+
 export function BillToCompanies({ accountId, canEdit }) {
   const [rows, reload] = useLoad('/bill-to-companies')
   const [edit, setEdit] = useState(null)

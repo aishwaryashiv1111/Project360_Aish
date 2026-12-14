@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
@@ -54,6 +54,25 @@ def billable(month: str, db: Session = Depends(get_db), user=Depends(require(*IN
     return {"month": month, "milestones": ms, "monthly": monthly}
 
 
+@router.post("/import-tracker")
+async def import_tracker(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require("finance"))):
+    """Upload the finance Invoice_tracker workbook: past invoices become history (never posted to Books / Xero)."""
+    from ..services import invoice_tracker_import as iti
+    raw = await file.read(iti.MAX_BYTES + 1)
+    if len(raw) > iti.MAX_BYTES:
+        raise HTTPException(413, "The file is over 10 MB. Upload the invoice tracker sheet only.")
+    try:
+        result = iti.import_tracker(db, iti.read_tracker(raw))
+    except iti.TrackerImportError as e:
+        db.rollback()
+        raise HTTPException(422, str(e))
+    audit(db, user, "upload", "InvoiceTracker", None, {"file": file.filename, "rows": result["rows"], "created": result["created"],
+                                                        "updated": result["updated"], "skipped": len(result["skipped"]),
+                                                        "totals": result["totals"]})
+    db.commit()
+    return result
+
+
 @router.get("/{inv_id}")
 def invoice(inv_id: int, db: Session = Depends(get_db), user=Depends(require(*INVOICE_READ))):
     return inv_dict(db, get_or_404(db, Invoice, inv_id))
@@ -72,8 +91,11 @@ def monthly(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(
     s = get_or_404(db, Sow, int(data.get("sow_id") or 0))
     if not data.get("month"):
         raise HTTPException(422, "month (YYYY-MM) is required")
-    i = invoice_service.invoice_month(db, s, data["month"], user, data.get("override_reason"))
-    audit(db, user, "create", "Invoice", i.id, {"kind": "Monthly", "month": data["month"]})
+    i = invoice_service.invoice_month(db, s, data["month"], user, data.get("override_reason"), data.get("history_override_reason"))
+    detail = {"kind": "Monthly", "month": data["month"]}
+    if data.get("history_override_reason"):
+        detail["history_override_reason"] = data["history_override_reason"]
+    audit(db, user, "create", "Invoice", i.id, detail)
     db.commit()
     return inv_dict(db, i)
 
@@ -87,6 +109,10 @@ def transition(inv_id: int, data: dict = Body(...), db: Session = Depends(get_db
     return inv_dict(db, i)
 
 
+def _num(v, spec: str) -> str:
+    return "" if v is None else format(v, spec)  # imported history lines may have no days or rate
+
+
 @router.get("/{inv_id}/document")
 def document(inv_id: int, db: Session = Depends(get_db), user=Depends(require(*INVOICE_READ))):
     import html
@@ -94,8 +120,8 @@ def document(inv_id: int, db: Session = Depends(get_db), user=Depends(require(*I
     d = inv_dict(db, i)
     e = db.query(Entity).filter(Entity.code == i.entity_code).first()
     acc = db.get(Account, db.get(Project, i.project_id).account_id)
-    rows = "".join(f"<tr><td>{html.escape(str(l['description']))}</td><td style=text-align:right>{l.get('quantity', 1):g} {l.get('unit', '')}</td>"
-                   f"<td style=text-align:right>{l['rate']:,.2f}</td><td style=text-align:right>{l['amount']:,.2f}</td></tr>" for l in i.lines)
+    rows = "".join(f"<tr><td>{html.escape(str(l['description']))}</td><td style=text-align:right>{_num(l.get('quantity', 1), 'g')} {l.get('unit', '')}</td>"
+                   f"<td style=text-align:right>{_num(l.get('rate'), ',.2f')}</td><td style=text-align:right>{l['amount']:,.2f}</td></tr>" for l in i.lines)
     return HTMLResponse(f"""<!doctype html><html><head><meta charset=utf-8><title>{i.number or 'Draft invoice'}</title><style>
 body{{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;color:#222}} table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ddd;padding:8px;font-size:13px;text-align:left}} .r{{text-align:right}}</style></head><body>

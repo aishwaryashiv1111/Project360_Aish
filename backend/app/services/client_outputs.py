@@ -275,17 +275,18 @@ def invoice_register_rows(db: Session, date_from: date | None = None, date_to: d
         units = qty_lines or breakdown
         rates = {l.get("rate") for l in units}
         start, end = (month_bounds(inv.period) if inv.period else (None, None))
+        tracker_po = next((l["po_number"] for l in inv.lines or [] if l.get("po_number")), None)  # imported history (E12-S05)
         paid = inv.amount_paid if inv.amount_paid is not None else (inv.total if inv.status == "Paid" else None)
         rows.append({
             "invoice_id": inv.id, "BU ID": acc.bu_id, "Invoice Number": inv.number,
             "Company Name": inv.bill_to_name or acc.name, "Invoice Date": inv.issue_date,
             "Inv From": inv.period_from or start, "Inv To": inv.period_to or end,
             "Rate": rates.pop() if len(rates) == 1 else None,
-            "Days/Hrs": r2(sum(l.get("quantity") or 0 for l in units)) if units else None,
+            "Days/Hrs": r2(sum(l.get("quantity") or 0 for l in units)) if any(l.get("quantity") is not None for l in units) else None,
             "Net Invoice Amount": inv.subtotal, "VAT": inv.tax, "Gross Invoice Amount": inv.total,
             "Paid Amount": paid if paid else None, "Paid Date": inv.paid_date,
             "Comments": inv.client_reference or (po.po_number if po else None),
-            "PO Number": (po.po_number if po and po.po_number else inv.client_reference),
+            "PO Number": (po.po_number if po and po.po_number else tracker_po or inv.client_reference),
             "Currency": inv.currency, "Status": inv.status, "Entity": inv.entity_code, "Account": acc.name,
         })
     return rows
