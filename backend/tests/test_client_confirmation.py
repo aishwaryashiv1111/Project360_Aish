@@ -187,7 +187,7 @@ def test_invoice_waits_for_client_confirmation(c, tre, tre_october):
         # decision on review: no re-issue while the month's invoice is past Draft
         r = send(c, tre, OCT, reissue=True, sent_to="TRE domain lead (client)")
         assert r.status_code == 409 and r.json()["detail"].startswith(f"The {OCT} invoice ") and "is already Milestone Submitted" in r.json()["detail"] \
-            and "move it back to Draft or cancel it before re-issuing the pack" in r.json()["detail"]
+            and "cannot be re-issued. Ask finance to cancel or write off that invoice first" in r.json()["detail"]
         assert move("Draft").status_code == 200  # back to Draft is not held up
         assert send(c, tre, OCT, reissue=True, sent_to="TRE domain lead (client)").status_code == 200
         assert move("Cancelled").status_code == 200

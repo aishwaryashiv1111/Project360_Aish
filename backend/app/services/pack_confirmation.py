@@ -65,8 +65,8 @@ def send(db: Session, sow: Sow, month: str, user: User, sent_to: str | None, sen
         inv = (db.query(Invoice).filter(Invoice.sow_id == sow.id, Invoice.period == month, Invoice.kind == "Monthly",
                                         Invoice.status.notin_(["Draft", "Cancelled"])).first())
         if inv:
-            raise HTTPException(409, f"The {month} invoice {inv.number or f'#{inv.id}'} is already {inv.status}; "
-                                     "move it back to Draft or cancel it before re-issuing the pack.")
+            raise HTTPException(409, f"The {month} invoice {inv.number or f'#{inv.id}'} is already {inv.status}, so the pack "
+                                     "cannot be re-issued. Ask finance to cancel or write off that invoice first.")
     if last and on < last.sent_on:
         raise HTTPException(422, f"A re-issue cannot be dated before v{last.version} was sent ({last.sent_on.isoformat()})")
     p = TimesheetPackConfirmation(sow_id=sow.id, month=month, version=(last.version + 1) if last else 1, sent_on=on,
