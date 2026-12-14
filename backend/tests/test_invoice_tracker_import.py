@@ -212,6 +212,7 @@ def test_invoice_raised_in_project360_is_not_overwritten(c, first):
     r = upload(c, login(c, "finance"), workbook([row("BU022", own.number, "Vodafone Ltd", 1, 0, 1)], ()))
     rep = r.json()
     assert rep["created"] == rep["updated"] == 0 and rep["skipped"][0]["row"] == 2
+    assert "raised in Project 360" in rep["skipped"][0]["reason"]  # no PO number: said before any SOW lookup
     assert _inv(own.number).subtotal == own.subtotal
 
 
@@ -348,6 +349,26 @@ def test_month_billed_in_the_tracker_cannot_be_invoiced_again(first):
         assert e.value.status_code == 403
         inv = invoice_service.invoice_month(db, sow, "2026-11", fin, override_reason="PO pending", history_override_reason="tracker row was a credit")
         assert "TSTH-GUARD" in inv.override_reason and "tracker row was a credit" in inv.override_reason
+        db.rollback()
+
+
+def test_tracker_override_does_not_waive_the_po_check(first):
+    from fastapi import HTTPException
+    from app.db import SessionLocal
+    from app.models import PurchaseOrder, User
+    from app.services import invoice_service
+    with SessionLocal() as db:
+        vf, sow = _guard_setup(db)
+        for po in db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == sow.id):
+            po.status = "Requested"  # no received PO on this SOW
+        db.flush()
+        fin = db.query(User).filter(User.role == "finance").first()
+        with pytest.raises(HTTPException) as e:
+            invoice_service.invoice_month(db, sow, "2026-11", fin, history_override_reason="tracker row was a credit")
+        assert e.value.status_code == 400 and "No received PO" in e.value.detail
+        inv = invoice_service.invoice_month(db, sow, "2026-11", fin, override_reason="PO on its way",
+                                            history_override_reason="tracker row was a credit")
+        assert inv.po_id is None and "PO on its way" in inv.override_reason and "TSTH-GUARD" in inv.override_reason
         db.rollback()
 
 

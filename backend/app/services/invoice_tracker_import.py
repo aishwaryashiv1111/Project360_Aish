@@ -174,6 +174,9 @@ def import_tracker(db: Session, rows: list[tuple[int, dict, set]]) -> dict:
                 raise RowError("No invoice number")
             if number in seen:
                 raise RowError(f"Invoice number {number} repeats row {seen[number]}")
+            inv = db.query(Invoice).filter(Invoice.number == number).first()
+            if inv and inv.kind != HISTORY:
+                raise RowError(f"Invoice {number} was raised in Project 360; the import does not change it")
             net = _amount(cells, formulas, "net")
             vat = _amount(cells, formulas, "vat")
             gross = _amount(cells, formulas, "gross", blank=None)
@@ -187,9 +190,6 @@ def import_tracker(db: Session, rows: list[tuple[int, dict, set]]) -> dict:
             acc, bt = _resolve(db, _text(cells.get("bu")), _text(cells.get("company")))
             po_text = _text(cells.get("po"))
             sow, po = _sow_for(db, acc, bt, po_text)
-            inv = db.query(Invoice).filter(Invoice.number == number).first()
-            if inv and inv.kind != HISTORY:
-                raise RowError(f"Invoice {number} was raised in Project 360; the import does not change it")
         except RowError as e:
             skipped.append({"row": n, "reason": str(e)})
             continue

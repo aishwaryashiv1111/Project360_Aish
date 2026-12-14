@@ -108,8 +108,9 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
                                      "Finance can override with a reason.")
         if user.role not in ("finance", "admin"):
             raise HTTPException(403, "Only Finance can invoice a month already billed in the invoice tracker")
-        note = f"Billed again despite invoice tracker {numbers}: {history_override_reason.strip()}"
-        override_reason = f"{override_reason}\n{note}" if override_reason else note
+        history_note = f"Billed again despite invoice tracker {numbers}: {history_override_reason.strip()}"
+    else:
+        history_note = None
     from .client_outputs import timesheet_pack
     from ..models import JobCodeMap
     client_items = db.query(JobCodeMap).filter(JobCodeMap.sow_id == sow.id, (JobCodeMap.client_code.isnot(None)) |
@@ -146,8 +147,9 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
         ms.status = "Invoiced"
         extra["milestone_id"] = ms.id
     amount = sum(l["amount"] for l in lines)
-    po = _checks(db, sow, amount, override_reason, user)
-    return _new_invoice(db, sow, "Monthly", lines, month, po, override_reason, **extra)
+    po = _checks(db, sow, amount, override_reason, user)  # the tracker override never waives the PO check
+    saved = "\n".join(x for x in (override_reason, history_note) if x) or None
+    return _new_invoice(db, sow, "Monthly", lines, month, po, saved, **extra)
 
 
 def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
