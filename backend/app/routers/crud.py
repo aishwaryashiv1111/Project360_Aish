@@ -36,13 +36,17 @@ def apply(obj, data: dict, fields: list[str]):
 
 
 def crud_router(model, prefix: str, fields: list[str], write_roles: tuple[str, ...], required: tuple[str, ...] = (),
-                filters: tuple[str, ...] = (), order=None) -> APIRouter:
+                filters: tuple[str, ...] = (), order=None, read_roles: tuple[str, ...] | None = None,
+                strip=None) -> APIRouter:
+    """Generic list/create/update/delete routes. read_roles limits who may list (default: anyone signed in);
+    strip(row: dict, user) -> dict removes fields a user may not see from each listed row."""
     r = APIRouter(prefix=prefix, tags=[prefix.strip("/")])
     name = model.__name__
 
     @r.get("")
-    def list_items(db: Session = Depends(get_db), user=Depends(current_user)):
-        return [o.to_dict() for o in db.query(model).order_by(order if order is not None else model.id).all()]
+    def list_items(db: Session = Depends(get_db), user=Depends(require(*read_roles) if read_roles else current_user)):
+        rows = [o.to_dict() for o in db.query(model).order_by(order if order is not None else model.id).all()]
+        return [strip(x, user) for x in rows] if strip else rows
 
     @r.post("")
     def create(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*write_roles))):
