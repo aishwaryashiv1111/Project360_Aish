@@ -226,7 +226,7 @@ class Sow(Model):
     history: Mapped[list] = mapped_column(JSON, default=list)  # [{at, by, from, to, comment}]
     # ---- client SOW tracker fields (were manual columns on the Zoho Analytics export)
     client_division: Mapped[str | None] = mapped_column(String(60))  # e.g. VF-UK, VF-VOIS, VF-GROUP, VF-RICOH
-    procurement_route: Mapped[str | None] = mapped_column(String(30))  # Fieldglass | Ariba | Intermediary | Direct
+    procurement_route: Mapped[str | None] = mapped_column(String(30))  # Fieldglass | Ariba | Oracle | Email | Intermediary | Direct
     client_ref: Mapped[str | None] = mapped_column(String(200))  # Fieldglass SOW no. / RICOH ref / CPR bid id (one per line)
     client_manager: Mapped[str | None] = mapped_column(String(100))
     client_po_contact: Mapped[str | None] = mapped_column(String(100))
@@ -386,7 +386,7 @@ class Reconciliation(Model):
 
 
 # ---------------------------------------------------------------- billing
-INVOICE_FLOW = ["Draft", "Milestone Submitted", "GRN Approved", "Submitted", "Paid"]
+INVOICE_FLOW = ["Draft", "Milestone Submitted", "GRN Approved", "Submitted", "Paid"]  # Fieldglass route; others skip the middle (invoice_service.ROUTE_STEPS)
 
 
 class Invoice(Model):
@@ -410,6 +410,8 @@ class Invoice(Model):
     lines: Mapped[list] = mapped_column(JSON, default=list)
     fieldglass_ref: Mapped[str | None] = mapped_column(String(60))
     ariba_ref: Mapped[str | None] = mapped_column(String(60))
+    portal_name: Mapped[str | None] = mapped_column(String(20))  # where the invoice was submitted: Ariba | Oracle | Fieldglass | Email
+    portal_ref: Mapped[str | None] = mapped_column(String(60))  # the invoice's reference in that portal
     issue_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
     paid_date: Mapped[date | None] = mapped_column(Date)

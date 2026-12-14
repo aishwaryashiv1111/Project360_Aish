@@ -101,8 +101,8 @@ def update_tracker(sow_id: int, data: dict = Body(...), db: Session = Depends(ge
     s = get_or_404(db, Sow, sow_id)
     if data.get("tracker_status") not in (None, "", "Open", "Closed"):
         raise HTTPException(422, "SOW status is Open or Closed, or empty to work it out from the PO")
-    if data.get("procurement_route") not in (None, "", "Fieldglass", "Ariba", "Intermediary", "Direct"):
-        raise HTTPException(422, "Procurement route is Fieldglass, Ariba, Intermediary or Direct")
+    if data.get("procurement_route") not in (None, "", "Fieldglass", "Ariba", "Oracle", "Email", "Intermediary", "Direct"):
+        raise HTTPException(422, "Procurement route is Fieldglass, Ariba, Oracle, Email, Intermediary or Direct")
     if data.get("bill_to_id"):
         bt = get_or_404(db, BillToCompany, int(data["bill_to_id"]))
         from ..models import Project

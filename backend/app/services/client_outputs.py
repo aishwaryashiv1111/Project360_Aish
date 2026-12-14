@@ -287,7 +287,9 @@ def invoice_register_rows(db: Session, date_from: date | None = None, date_to: d
             "Paid Amount": paid if paid else None, "Paid Date": inv.paid_date,
             "Comments": inv.client_reference or (po.po_number if po else None),
             "PO Number": (po.po_number if po and po.po_number else tracker_po or inv.client_reference),
-            "Currency": inv.currency, "Status": inv.status, "Entity": inv.entity_code, "Account": acc.name,
+            "Currency": inv.currency,
+            "Portal": inv.portal_name or ("Ariba" if inv.ariba_ref else None), "Portal Ref": inv.portal_ref or inv.ariba_ref,
+            "Status": inv.status, "Entity": inv.entity_code, "Account": acc.name,
         })
     return rows
 
@@ -321,7 +323,7 @@ def _save(wb: Workbook) -> bytes:
 
 INVOICE_REGISTER_COLUMNS = ["BU ID", "Invoice Number", "Company Name", "Invoice Date", "Inv From", "Inv To", "Rate", "Days/Hrs",
                             "Net Invoice Amount", "VAT", "Gross Invoice Amount", "Paid Amount", "Paid Date", "Comments", "PO Number",
-                            "Currency"]
+                            "Currency", "Portal", "Portal Ref"]  # Currency, Portal and Portal Ref are added after the template's columns
 
 
 def invoice_register_xlsx(rows: list[dict]) -> bytes:
@@ -329,7 +331,7 @@ def invoice_register_xlsx(rows: list[dict]) -> bytes:
     ws = wb.active
     ws.title = "Sheet1"
     _header(ws, INVOICE_REGISTER_COLUMNS, widths={"A": 8, "B": 18, "C": 34, "D": 11, "E": 11, "F": 11, "G": 9, "H": 9, "I": 14, "J": 11,
-                                                  "K": 14, "L": 12, "M": 11, "N": 20, "O": 16, "P": 9})
+                                                  "K": 14, "L": 12, "M": 11, "N": 20, "O": 16, "P": 9, "Q": 10, "R": 18})
     for i, r in enumerate(rows, 2):
         for j, col in enumerate(INVOICE_REGISTER_COLUMNS, 1):
             v = r.get(col)

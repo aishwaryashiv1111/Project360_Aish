@@ -487,7 +487,7 @@ def seed_client_templates(db: Session):
     db.add(gms)
     db.flush()
     inv = invoice_service.invoice_milestone(db, gms, fin)
-    invoice_service.transition(db, inv, "Submitted", fin)
+    invoice_service.transition(db, inv, "Submitted", fin, portal_ref="ARIBA-INV-VPC-202611")  # Ariba route needs the reference (#31)
     inv.issue_date = date(2026, 12, 1)
     db.flush()
 

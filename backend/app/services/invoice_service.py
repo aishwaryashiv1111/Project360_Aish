@@ -17,6 +17,45 @@ TRANSITIONS = {
     "Cancelled": [],
 }
 
+# E09-S08: the SOW's procurement route decides the steps. Fieldglass: milestone, GRN, then the invoice (in Ariba, Oracle or
+# Fieldglass itself). Ariba and Oracle: straight to Submitted with the portal's invoice reference. Email (also Direct and
+# Intermediary): straight to Submitted. A SOW with no route yet keeps every step, as before this story.
+FIELDGLASS_STEPS = ("Milestone Submitted", "GRN Approved")
+PORTALS = ("Ariba", "Oracle")  # invoice portals that give the invoice a reference
+ROUTE_STEPS = {
+    "Fieldglass": ["Draft", "Milestone Submitted", "GRN Approved", "Submitted", "Paid"],
+    "Ariba": ["Draft", "Submitted", "Paid"],
+    "Oracle": ["Draft", "Submitted", "Paid"],
+    "Email": ["Draft", "Submitted", "Paid"],
+    None: ["Draft", "Milestone Submitted", "GRN Approved", "Submitted", "Paid"],
+}
+
+
+def route_for(sow: Sow | None) -> str | None:
+    """Fieldglass | Ariba | Oracle | Email, or None when the SOW has no procurement route yet."""
+    r = ((sow.procurement_route if sow else None) or "").strip().lower()
+    if not r:
+        return None
+    for name in ("Fieldglass", "Ariba", "Oracle"):
+        if name.lower() in r:  # also 'SAP Fieldglass', 'SAP Ariba', 'Oracle iSupplier'
+            return name
+    return "Email"  # Email, Direct, Intermediary: the invoice is sent to the client
+
+
+def _route_refusal(inv: Invoice, to: str, route: str | None) -> str | None:
+    if route is None or inv.status != "Draft":  # invoices already at Milestone Submitted / GRN Approved can finish
+        return None
+    if to in FIELDGLASS_STEPS and route != "Fieldglass":
+        return f"{to} is a Fieldglass step. This SOW's procurement route is {route}: its invoices go Draft → Submitted → Paid."
+    if to == "Submitted" and route == "Fieldglass":
+        return "This SOW's procurement route is Fieldglass: submit the milestone in Fieldglass (Milestone Submitted), then GRN Approved, then Submitted."
+    return None
+
+
+def allowed_transitions(db: Session, inv: Invoice) -> list[str]:
+    route = route_for(db.get(Sow, inv.sow_id))
+    return [t for t in TRANSITIONS.get(inv.status, []) if not _route_refusal(inv, t, route)]
+
 
 def po_for(db: Session, sow: Sow) -> PurchaseOrder | None:
     return (db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == sow.id, PurchaseOrder.status == "Received")
@@ -195,7 +234,55 @@ def sync_payments(db: Session) -> dict:
     return {"checked": checked, "marked_paid": paid, "errors": errors, "at": datetime.utcnow().isoformat()}
 
 
-def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=None, ariba_ref=None, paid_date=None) -> Invoice:
+def account_portal(db: Session, sow: Sow | None) -> str | None:
+    """The invoice portal named in the account's procurement system, e.g. 'SAP Fieldglass (SOW, GRN) + SAP Ariba (PO, invoice)'."""
+    proj = db.get(Project, sow.project_id) if sow else None
+    text = ((proj.account.procurement_system if proj and proj.account else None) or "").lower()
+    found = [p for p in PORTALS if p.lower() in text]
+    return found[0] if len(found) == 1 else None  # both or neither: no default
+
+
+def default_portal(db: Session, inv: Invoice) -> str | None:
+    """The portal the Submit form starts with: the route's own portal, else (Fieldglass or no route) the account's."""
+    sow = db.get(Sow, inv.sow_id)
+    route = route_for(sow)
+    if route in PORTALS or route == "Email":
+        return route
+    return account_portal(db, sow)
+
+
+def _portal(db: Session, inv: Invoice, route: str | None, portal_name: str | None, portal_ref: str | None,
+            ariba_ref: str | None) -> tuple:
+    """(portal name, reference) for an invoice being submitted."""
+    portal_name = (portal_name or "").strip() or None
+    ref = (portal_ref or "").strip() or (ariba_ref or "").strip() or None
+    if portal_name and portal_name not in PORTALS + ("Fieldglass", "Email"):
+        raise HTTPException(400, "Portal is Ariba, Oracle, Fieldglass or Email")
+    if route in PORTALS:
+        if portal_name and portal_name != route:
+            raise HTTPException(400, f"This SOW's procurement route is {route}: submit the invoice in {route}, not {portal_name}")
+        name = route
+    elif route == "Email":
+        name = portal_name or "Email"
+    else:  # Fieldglass, or no route yet: the portal named, else an Ariba reference, else the account's invoice portal
+        name = portal_name or ("Ariba" if (ariba_ref or inv.ariba_ref) else account_portal(db, db.get(Sow, inv.sow_id)))
+        if not name and ref:  # a reference with no portal would leave the register's Portal blank
+            choices = "Ariba or Oracle" if route == "Fieldglass" else "Ariba, Oracle or Email"
+            raise HTTPException(400, f"Say which portal the invoice was uploaded to ({choices})")
+    if name == "Ariba":
+        ref = ref or inv.portal_ref or inv.ariba_ref
+    elif name in PORTALS:
+        ref = ref or inv.portal_ref
+    if name in PORTALS and not ref:
+        raise HTTPException(400, f"{name} invoice reference required to submit through {name}")
+    return name, ref
+
+
+def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=None, ariba_ref=None, paid_date=None,
+               portal_name=None, portal_ref=None) -> Invoice:
+    refusal = _route_refusal(inv, to, route_for(db.get(Sow, inv.sow_id)))
+    if refusal:
+        raise HTTPException(400, refusal)
     if to not in TRANSITIONS.get(inv.status, []):
         raise HTTPException(400, f"Cannot move invoice from {inv.status} to {to}")
     if to == "Cancelled" and inv.status == "Submitted":
@@ -205,7 +292,8 @@ def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=No
             raise HTTPException(400, "Fieldglass milestone reference required")
         inv.fieldglass_ref = fieldglass_ref or inv.fieldglass_ref
     if to == "Submitted":
-        inv.ariba_ref = ariba_ref or inv.ariba_ref
+        inv.portal_name, inv.portal_ref = _portal(db, inv, route_for(db.get(Sow, inv.sow_id)), portal_name, portal_ref, ariba_ref)
+        inv.ariba_ref = inv.portal_ref if inv.portal_name == "Ariba" else (ariba_ref or inv.ariba_ref)
         if not inv.number:  # client-specific numbering (e.g. VF2026113001); Books / Xero then use this number
             from .client_outputs import client_invoice_number
             inv.number = client_invoice_number(db, inv)
