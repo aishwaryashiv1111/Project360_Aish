@@ -114,7 +114,7 @@ def _timelog_scope(db: Session, rows: list[dict], first, last) -> tuple[list[Tim
     from ..models import Project
     emps = db.query(Employee).all()
     by_code = {e.emp_code.lower(): e for e in emps}
-    by_name = {e.name.lower(): e for e in emps}
+    by_name = zoho.unique_names(emps)
     codes, names, emp_ids = set(), set(), set()
     for r in rows:
         e = by_code.get((r.get("emp_code") or "").lower()) or by_name.get((r.get("staff_name") or "").lower())
@@ -167,6 +167,19 @@ def _ingest_timelog(db: Session, text: str, filename: str | None, user) -> dict:
     rows = parsed["rows"]
     if not rows:
         raise HTTPException(422, "No days found in the timelog file. Expected Emp ID, Emp Name, Job Name, Status and one column per day.")
+    # a row with no Emp ID whose name belongs to several employees cannot be given to any of them
+    counts = zoho.name_counts(db.query(Employee).all())
+    ambiguous = [r for r in rows if not r.get("emp_code") and counts.get((r.get("staff_name") or "").lower(), 0) > 1]
+    if ambiguous:
+        dropped = {}
+        for r in ambiguous:
+            for n in r["file_rows"]:
+                dropped[n] = f"{r['staff_name']}: name matches {counts[r['staff_name'].lower()]} employees; add the Emp ID"
+        parsed["skipped"] = sorted(parsed["skipped"] + [{"row": n, "reason": why} for n, why in dropped.items()], key=lambda x: x["row"])
+        parsed["job_lines"] -= len(dropped)
+        rows = [r for r in rows if not any(r is a for a in ambiguous)]
+        if not rows:
+            raise HTTPException(422, "No days left to load: " + "; ".join(sorted(set(dropped.values()))))
     report = zoho.timelog_report(rows)
     first, last = parsed["first_day"], parsed["last_day"]
     months = sorted({first.strftime("%Y-%m"), last.strftime("%Y-%m"), *report["months"]})

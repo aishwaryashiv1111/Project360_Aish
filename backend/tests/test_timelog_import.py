@@ -330,3 +330,21 @@ def test_not_submitted_days_count_as_missing_for_defaulters(c):
     d = defaulter("Not Submitted")
     assert d and d["logged_days"] == 2 and d["missing_dates"] == [d30.isoformat(), d31.isoformat()]
     assert defaulter("Pending") is None
+
+
+def test_name_matching_two_employees_is_skipped(c):
+    """A row with no Emp ID whose name matches two employees is not given to either of them."""
+    h = login(c, "pmohead")
+    for code in ("SAN9902", "SAN9903"):
+        r = c.post("/api/employees", headers=h, json={"emp_code": code, "name": "Demo Twin", "location": "India"})
+        assert r.status_code in (200, 201), r.text
+    jun = weekdays(date(2027, 6, 1), date(2027, 6, 30))
+    r = post(c, h, timelog(jun, [("", "Demo Twin", "NB-IPM-001", "Approved", {jun[0]: 1}),
+                                 ("SAN9902", "Demo Twin", "NB-IPM-001", "Approved", {jun[1]: 1})]))
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert [s["row"] for s in out["skipped"]] == [2]
+    assert "name matches 2 employees; add the Emp ID" in out["skipped"][0]["reason"]
+    assert out["people"] == 1 and out["job_lines"] == 1 and out["days"] == 1
+    got = [t for t in c.get("/api/timesheets?month=2027-06", headers=h).json() if t["source"] == "timelog_upload"]
+    assert [(t["emp_code"], t["work_date"]) for t in got] == [("SAN9902", jun[1].isoformat())]

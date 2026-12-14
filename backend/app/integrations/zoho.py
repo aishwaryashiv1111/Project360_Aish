@@ -188,8 +188,9 @@ def parse_timelog_csv(text: str) -> dict:
             key = ((vals["emp_code"] or vals["staff_name"]).lower(), (vals["job_code"] or "").lower(), status, d)
             if key in agg:
                 agg[key]["days"] += n
+                agg[key]["file_rows"].add(rown)
             else:
-                agg[key] = {**base, "status": status, "work_date": d, "days": n}
+                agg[key] = {**base, "status": status, "work_date": d, "days": n, "file_rows": {rown}}
     rows = list(agg.values())
     for r in rows:
         r["hours"] = r["days"] * settings.hours_per_day  # stored in hours like every other CTR line
@@ -222,10 +223,30 @@ def _hours(v) -> float:
         return 0.0
 
 
+def unique_names(employees) -> dict:
+    """{lower-case name: employee} for names that belong to exactly one employee; a shared name never matches."""
+    seen, out = set(), {}
+    for e in employees:
+        k = e.name.lower()
+        if k in seen:
+            out.pop(k, None)
+        else:
+            seen.add(k)
+            out[k] = e
+    return out
+
+
+def name_counts(employees) -> dict:
+    counts = {}
+    for e in employees:
+        counts[e.name.lower()] = counts.get(e.name.lower(), 0) + 1
+    return counts
+
+
 def ingest_ctr(db: Session, rows: list[dict], source: str) -> dict:
     """Upsert CTR lines; map to employees by code/name and to SOW+team by job code."""
     emps_code = {e.emp_code.lower(): e for e in db.query(Employee).all()}
-    emps_name = {e.name.lower(): e for e in emps_code.values()}
+    emps_name = unique_names(emps_code.values())
     maps = {m.job_code.strip().lower(): m for m in db.query(JobCodeMap).all()}
     created = updated = unknown_staff = 0
     for r in rows:
