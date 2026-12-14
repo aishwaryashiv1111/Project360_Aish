@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import (Account, Deal, Employee, ForecastLine, Invoice, PmoIntake, Project, PurchaseOrder, RosterEntry, Sow, Timesheet, User)
-from .common import fx, month_of, r2
+from .common import fx, month_bounds, month_of, r2
 
 BILLED = ("Milestone Submitted", "GRN Approved", "Submitted", "Paid")
 
@@ -49,15 +49,27 @@ def _forecast_rows(db: Session):
             yield sow.project_id, m, fx(db, d * fl.bill_rate_day, sow.currency), fx(db, d * fl.cost_rate_day, sow.currency)
 
 
+def _owed(i: Invoice) -> float:
+    """What the client still owes: the balance from Books / Xero or the imported tracker, else the invoice total."""
+    return i.balance_due if i.balance_due is not None else i.total
+
+
 def _wip_rows(db: Session):
     """Yield (project_id, month, value) for reconciled work not yet invoiced (accrued / unbilled revenue)."""
     from ..models import Reconciliation
     invoiced = {(i.sow_id, i.period) for i in db.query(Invoice).filter(Invoice.kind == "Monthly", Invoice.status != "Cancelled")}
     sows = {s.id: s for s in db.query(Sow)}
+    account_of = {p.id: p.account_id for p in db.query(Project)}
+    # E12-S05: months billed in the imported invoice tracker are not unbilled WIP for any SOW of that account
+    history = [(account_of.get(i.project_id), i.period_from or i.period_to, i.period_to or i.period_from)
+               for i in db.query(Invoice).filter(Invoice.kind == "History", Invoice.status != "Cancelled")]
     for rec in db.query(Reconciliation):
+        start, end = month_bounds(rec.month)
         for row in (rec.snapshot or {}).get("sow_summary", []):
             s = sows.get(row["sow_id"])
             if not s or s.billing_model not in ("Time & Material", "Retainer") or (s.id, rec.month) in invoiced:
+                continue
+            if any(a == rec.account_id and f and t and f <= end and t >= start for a, f, t in history):
                 continue
             yield s.project_id, rec.month, fx(db, row["invoiceable_value"], s.currency)
 
@@ -100,7 +112,7 @@ def pnl(db: Session, year: int | None = None) -> dict:
         if keep(_inv_month(i)):
             agg[i.project_id]["revenue"] += fx(db, i.subtotal, i.currency)
             if i.status != "Paid" and i.status in BILLED:
-                agg[i.project_id]["receivable"] += fx(db, i.total, i.currency)
+                agg[i.project_id]["receivable"] += fx(db, _owed(i), i.currency)
     for pid, m, c, d in _actual_cost_rows(db):
         if keep(m):
             agg[pid]["cost"] += c
@@ -279,11 +291,11 @@ def receivables(db: Session) -> dict:
     buckets = {"Not due": 0.0, "1-30": 0.0, "31-60": 0.0, "61-90": 0.0, "90+": 0.0}
     items = []
     for i in db.query(Invoice).filter(Invoice.status.in_(["Submitted"])):
-        amt = fx(db, i.total, i.currency)
+        amt = fx(db, _owed(i), i.currency)
         days = (today - i.due_date).days if i.due_date else 0
         b = "Not due" if days <= 0 else "1-30" if days <= 30 else "31-60" if days <= 60 else "61-90" if days <= 90 else "90+"
         buckets[b] += amt
-        items.append({"invoice_id": i.id, "number": i.number, "total": i.total, "currency": i.currency, "due_date": i.due_date.isoformat() if i.due_date else None,
+        items.append({"invoice_id": i.id, "number": i.number, "total": i.total, "balance_due": r2(_owed(i)), "currency": i.currency, "due_date": i.due_date.isoformat() if i.due_date else None,
                       "days_overdue": max(days, 0), "bucket": b})
     pos = []
     for po in db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(["Requested", "Awaiting Client Approval"])):
