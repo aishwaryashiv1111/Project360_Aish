@@ -3,12 +3,13 @@ from datetime import datetime
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..db import get_db
 from ..integrations import zoho
 from ..models import (Account, Employee, Holiday, JobCodeMap, Leave, Reconciliation, RosterEntry, Sow, Timesheet)
 from ..security import audit, current_user, require, strip_cost
 from ..services import recon_service
-from ..services.common import get_or_404, month_bounds
+from ..services.common import get_or_404, month_bounds, r2
 from .crud import crud_router
 
 router = APIRouter(tags=["timesheets"])
@@ -68,11 +69,13 @@ def timesheets(month: str, account_id: int | None = None, unmapped: bool = False
         from ..models import Project
         proj_acc = {p.id: p.account_id for p in db.query(Project)}
         rows = [t for t in rows if t.sow_id and proj_acc.get(sows[t.sow_id].project_id) == account_id]
-    return [{**t.to_dict(), "sow_number": sows[t.sow_id].number if t.sow_id in sows else None} for t in rows]
+    hpd = settings.hours_per_day
+    return [{**t.to_dict(), "days": r2(t.hours / hpd), "sow_number": sows[t.sow_id].number if t.sow_id in sows else None} for t in rows]
 
 
 def _xlsx_to_csv(raw: bytes) -> str:
-    """First sheet with a header row, as CSV text for the CTR parser. Dates become ISO dates; blank rows are dropped."""
+    """First sheet as CSV text for the CTR parser. Dates become ISO dates. Leading and trailing blank rows are dropped;
+    blank rows between data rows stay as empty lines so the parser's line numbers match the sheet's row numbers."""
     import csv
     import io
     from datetime import date, datetime
@@ -85,23 +88,64 @@ def _xlsx_to_csv(raw: bytes) -> str:
     out = io.StringIO()
     w = csv.writer(out)
     ws = wb.worksheets[0]
+    started, blanks = False, 0
     for row in ws.iter_rows(values_only=True):
         if row is None or all(v is None or str(v).strip() == "" for v in row):
+            blanks += started
             continue
+        if blanks:
+            out.write("\r\n" * blanks)
+            blanks = 0
+        started = True
         w.writerow(["" if v is None else v.date().isoformat() if isinstance(v, datetime) else v.isoformat()
                     if isinstance(v, date) else (f"{v:g}" if isinstance(v, float) else v) for v in row])
     return out.getvalue()
 
 
+def _csv_headers(text: str) -> list[str]:
+    import csv
+    import io
+    return next(csv.reader(io.StringIO(text.lstrip("\ufeff"))), [])
+
+
+def _ingest_timelog(db: Session, text: str, filename: str | None, user) -> dict:
+    """Zoho Analytics timelog (days per person and job, with Status). Replaces the months it covers (E07-S06)."""
+    try:
+        parsed = zoho.parse_timelog_csv(text)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    rows = parsed["rows"]
+    if not rows:
+        raise HTTPException(422, "No days found in the timelog file. Expected Emp ID, Emp Name, Job Name, Status and one column per day.")
+    report = zoho.timelog_report(rows)
+    replaced = 0
+    for m in report["months"]:  # uploading a month again replaces the lines this file loaded before
+        start, end = month_bounds(m)
+        replaced += db.query(Timesheet).filter(Timesheet.source == zoho.TIMELOG_SOURCE, Timesheet.work_date >= start,
+                                               Timesheet.work_date <= end).delete(synchronize_session=False)
+    result = zoho.ingest_ctr(db, rows, zoho.TIMELOG_SOURCE)
+    out = {"layout": "days", **report, "job_lines": parsed["job_lines"], "replaced": replaced, **result,
+           "skipped": parsed["skipped"], "warnings": parsed["warnings"]}
+    zoho.record_run(db, "ctr_upload", "success", {"file": filename, **{k: v for k, v in out.items() if k not in ("skipped", "warnings")},
+                                                  "skipped": len(parsed["skipped"])})
+    audit(db, user, "upload", "CTR", None, {"file": filename, "layout": "days", "days": out["days"], "rows": out["rows"],
+                                            "skipped": len(parsed["skipped"])})
+    db.commit()
+    return out
+
+
 @router.post("/timesheets/upload-ctr")
 async def upload_ctr(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
     """Upload the Consolidated Timesheet Report exported from Zoho People / Analytics: Excel (.xlsx) or CSV,
-    long (one row per day) or wide (one column per day) format."""
+    long (one row per day) or wide (one column per day) format, in hours; or the Zoho Analytics timelog
+    (Emp ID, Emp Name, ..., Status, one column per day, Total Divided Hours) in days."""
     raw = await file.read()
     if (file.filename or "").lower().endswith((".xlsx", ".xlsm")) or raw[:2] == b"PK":
         text = _xlsx_to_csv(raw)
     else:
         text = raw.decode("utf-8-sig", errors="replace")
+    if zoho.is_timelog_layout(_csv_headers(text)):
+        return _ingest_timelog(db, text, file.filename, user)
     try:
         rows = zoho.parse_ctr_csv(text)
     except ValueError as e:
@@ -112,7 +156,7 @@ async def upload_ctr(file: UploadFile = File(...), db: Session = Depends(get_db)
     zoho.record_run(db, "ctr_upload", "success", {"file": file.filename, **result})
     audit(db, user, "upload", "CTR", None, result)
     db.commit()
-    return result
+    return {"layout": "hours", **result}
 
 
 # ---------------- leave sheet and holiday calendar uploads (E07-S05)

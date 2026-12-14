@@ -102,8 +102,12 @@ function ReconDetail({ id, onChange }) {
               { h: 'Missing dates', r: (d) => <span className="small">{d.missing_dates.map((x) => x.slice(8)).join(', ')}</span> }]} /></div>
           <div className="card flush"><h2>Unmapped job codes ({ex.unmapped_job_codes.length})</h2>
             <Table rows={ex.unmapped_job_codes} empty="All job codes map to a SOW" cols={[{ h: 'Job code', r: (u) => <span className="mono">{u.job_code}</span> },
-              { h: 'Description', k: 'project_description' }, { h: 'Hours', n: 1, k: 'hours' }, { h: 'Staff', r: (u) => u.staff.join(', ') }]} />
+              { h: 'Description', k: 'project_description' }, { h: 'Days', n: 1, r: (u) => u.days ?? '' }, { h: 'Hours', n: 1, k: 'hours' }, { h: 'Staff', r: (u) => u.staff.join(', ') }]} />
             {ex.unmapped_job_codes.length > 0 && <p className="small muted" style={{ padding: '0 18px' }}>Add them under Job code mapping, then rebuild.</p>}</div>
+          {(ex.unapproved_time || []).length > 0 && <div className="card flush"><h2>Days not approved ({ex.unapproved_time.length})</h2>
+            <Table rows={ex.unapproved_time} cols={[{ h: 'Staff', r: (d) => <>{d.staff_name}<div className="small muted">{d.emp_code}</div></> },
+              { h: 'SOW', k: 'sow_number' }, { h: 'Status', r: (d) => <Badge s={d.status} tone="amber" /> }, { h: 'Days', n: 1, k: 'days' }]} />
+            <p className="small muted" style={{ padding: '0 18px' }}>Not billed until approved in Zoho. Chase the approving manager, upload again, then rebuild.</p></div>}
           <div className="card flush"><h2>On roster, missing from CTR ({ex.missing_from_ctr.length})</h2>
             <Table rows={ex.missing_from_ctr} empty="Every rostered person appears in the CTR" cols={[{ h: 'Staff', k: 'staff_name' }, { h: 'Code', k: 'emp_code' }, { h: 'Team', k: 'team' }]} /></div>
           <div className="card flush"><h2>In CTR, not on roster ({ex.not_on_roster.length})</h2>
@@ -118,6 +122,7 @@ function ReconDetail({ id, onChange }) {
         { h: 'SOW / team', r: (l) => <>{l.sow_number}<div className="small muted">{l.team}</div></> },
         { h: 'Working days', n: 1, k: 'working_days' }, { h: 'Holidays', n: 1, k: 'holidays' }, { h: 'Leave', n: 1, k: 'leave_days' },
         { h: 'Forecast', n: 1, k: 'forecast_days' }, { h: 'Actual', n: 1, k: 'actual_days' },
+        { h: 'Not approved', n: 1, r: (l) => l.unapproved_days ? <span title={`Pending ${l.pending_days} · Not Submitted ${l.not_submitted_days}`} style={{ color: 'var(--amber)' }}>{l.unapproved_days}</span> : '' },
         { h: 'Variance', n: 1, r: (l) => <span style={{ color: l.variance_days < 0 ? 'var(--red)' : l.variance_days > 0 ? 'var(--amber)' : undefined }}>{l.variance_days > 0 ? '+' : ''}{l.variance_days}</span> },
         { h: 'Rate', n: 1, r: (l) => fmt.num(l.bill_rate_day, 0) }, { h: 'Invoiceable', n: 1, r: (l) => fmt.num(l.invoiceable_value, 0) },
         { h: 'Approver', r: (l) => <span className="small">{l.approving_managers.join(', ')}</span> }]} /></div>}
@@ -148,10 +153,16 @@ function Ctr() {
     const skipped = r.skipped.length ? ` · ${r.skipped.length} skipped (${r.skipped.slice(0, 3).map((s) => `row ${s.row}: ${s.reason}`).join('; ')}${r.skipped.length > 3 ? '; …' : ''})` : ''
     toast(`${what} uploaded: ${r.rows} rows · ${r.created} new · ${r.updated} updated${skipped}`)
   }
+  const timelogMsg = (r) => {
+    const st = Object.entries(r.days_by_status).map(([k, v]) => `${k} ${fmt.num(v)}`).join(', ')
+    const sk = r.skipped.length ? ` · ${r.skipped.length} rows skipped (${r.skipped.slice(0, 3).map((s) => `row ${s.row}: ${s.reason}`).join('; ')}${r.skipped.length > 3 ? '; …' : ''})` : ''
+    const unk = r.unknown_staff_lines ? ` · ${r.unknown_staff_lines} lines with unknown staff` : ''
+    return `Timelog uploaded: ${r.people} people · ${r.job_lines} job lines · ${fmt.num(r.days)} days (${st})${sk}${unk}`
+  }
   const showMsg = (r) => toast(`${r.source === 'zoho_people' ? 'Zoho People' : 'Zoho Analytics'} (${r.mode}): ${r.rows} lines · ${r.created} new · ${r.updated} updated`)
   const byPerson = {}
-  ;(rows || []).forEach((t) => { const k = t.staff_name; byPerson[k] = byPerson[k] || { staff_name: k, emp_code: t.emp_code, hours: 0, days: new Set(), jobs: new Set(), sows: new Set() }
-    byPerson[k].hours += t.hours; byPerson[k].days.add(t.work_date); byPerson[k].jobs.add(t.job_code); if (t.sow_number) byPerson[k].sows.add(t.sow_number) })
+  ;(rows || []).forEach((t) => { const k = t.staff_name; byPerson[k] = byPerson[k] || { staff_name: k, emp_code: t.emp_code, hours: 0, logged: 0, notApproved: 0, days: new Set(), jobs: new Set(), sows: new Set() }
+    byPerson[k].hours += t.hours; byPerson[k].logged += t.days; if (t.approval_status !== 'Approved') byPerson[k].notApproved += t.days; byPerson[k].days.add(t.work_date); byPerson[k].jobs.add(t.job_code); if (t.sow_number) byPerson[k].sows.add(t.sow_number) })
   return (
     <>
       <div className="card" style={{ marginBottom: 16 }}>
@@ -161,19 +172,23 @@ function Ctr() {
           <button disabled={busy} onClick={() => sync('zoho_analytics')}>Pull CTR from Zoho Analytics</button>
           <label className="btn">Upload timesheets (Excel or CSV)<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={async (e) => {
             const f = e.target.files[0]; if (!f) return
-            const r = await act(() => api.upload('/timesheets/upload-ctr', f)); toast(`CTR uploaded: ${r.rows} lines · ${r.created} new · ${r.updated} updated · ${r.unknown_staff_lines} with unknown staff`); reload()
+            e.target.value = ''
+            const r = await act(() => api.upload('/timesheets/upload-ctr', f)); if (!r) return
+            toast(r.layout === 'days' ? timelogMsg(r) : `CTR uploaded: ${r.rows} lines · ${r.created} new · ${r.updated} updated · ${r.unknown_staff_lines} with unknown staff`); reload()
           }} /></label>
           <label className="btn">Upload leave<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => uploadRef(e, '/leaves/upload', 'Leave')} /></label>
           <label className="btn">Upload holidays<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => uploadRef(e, '/holidays/upload', 'Holidays')} /></label>
           <label className="row small" style={{ display: 'flex' }}><input type="checkbox" style={{ width: 'auto' }} checked={onlyUnmapped} onChange={(e) => setOnly(e.target.checked)} /> Unmapped lines only</label>
         </div>
         <p className="small muted" style={{ marginBottom: 0 }}>The CSV may be long (one row per person per day) or wide (one column per day of the month). Columns: Staff Name, Employee ID, Job Code, Project Description, Approving Manager, Date, Hours.<br />
+          The Zoho Analytics timelog (Emp ID, Emp Name, Job Name, Status, one column per day, Total Divided Hours) is read in days; only Approved days are billed. Uploading a month again replaces that month's timelog lines.<br />
           Leave sheet: Employee ID (or Zoho ID or Email), Date (or From and To), Days, Leave Type. Holidays: Location, Date, Name. Uploading a file again updates it in place.</p>
       </div>
       <div className="card flush">
         <h2>{fmt.month(month)}: {rows?.length ?? 0} CTR lines, {Object.keys(byPerson).length} people</h2>
         <Table rows={Object.values(byPerson)} cols={[{ h: 'Staff', r: (p) => <>{p.staff_name}<div className="small muted">{p.emp_code}</div></> },
-          { h: 'Days logged', n: 1, r: (p) => p.days.size }, { h: 'Hours', n: 1, r: (p) => fmt.num(p.hours) },
+          { h: 'Dates logged', n: 1, r: (p) => p.days.size }, { h: 'Days', n: 1, r: (p) => fmt.num(p.logged) },
+          { h: 'Not approved', n: 1, r: (p) => p.notApproved ? <Badge s={fmt.num(p.notApproved)} tone="amber" /> : '' }, { h: 'Hours', n: 1, r: (p) => fmt.num(p.hours) },
           { h: 'Job codes', r: (p) => <span className="mono">{[...p.jobs].join(', ')}</span> },
           { h: 'Mapped SOW', r: (p) => p.sows.size ? [...p.sows].join(', ') : <Badge s="Unmapped" tone="red" /> }]} />
       </div>

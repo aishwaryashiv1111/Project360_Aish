@@ -71,6 +71,7 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
     ts_all = db.query(Timesheet).filter(Timesheet.work_date >= start, Timesheet.work_date <= end).all()
     ts_account = [t for t in ts_all if (t.sow_id in sow_ids) or (t.sow_id is None and t.employee_id in roster_emp_ids)]
     unmapped = defaultdict(lambda: {"hours": 0.0, "staff": set(), "project_description": None})
+    approved = lambda t: (t.approval_status or "Approved") == "Approved"  # only Approved days are billable (E07-S06)
     for t in ts_all:
         if t.sow_id is None and (t.employee_id in roster_emp_ids):
             u = unmapped[t.job_code or "(blank)"]
@@ -83,13 +84,20 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
     for fl in db.query(ForecastLine).filter(ForecastLine.sow_id.in_(sow_ids or {-1})):
         forecast[(fl.sow_id, fl.employee_id)] = fl
 
-    # actuals per (employee, sow)
-    actual = defaultdict(lambda: {"hours": 0.0, "dates": set(), "job_codes": set(), "team": None, "managers": set()})
+    # actuals per (employee, sow): billable hours are Approved only; logged hours and dates count every status
+    def _blank():
+        return {"hours": 0.0, "logged_hours": 0.0, "unapproved": defaultdict(float), "dates": set(), "job_codes": set(),
+                "team": None, "managers": set()}
+    actual = defaultdict(_blank)
     for t in ts_account:
         if t.sow_id is None:
             continue
         a = actual[(t.employee_id, t.sow_id)]
-        a["hours"] += t.hours
+        a["logged_hours"] += t.hours
+        if approved(t):
+            a["hours"] += t.hours
+        else:
+            a["unapproved"][t.approval_status] += t.hours
         a["dates"].add(t.work_date)
         a["job_codes"].add(t.job_code or "")
         a["team"] = a["team"] or t.team
@@ -102,7 +110,7 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
         leaves[lv.employee_id] += lv.days
         leave_dates[lv.employee_id].add(lv.day)
 
-    lines, defaulters, missing = [], [], []
+    lines, defaulters, missing, unapproved_time = [], [], [], []
     keys = set(actual.keys())
     for r in roster:  # rostered staff should appear even if they logged nothing
         sid = r.sow_id or next((s for (e, s) in actual if e == r.employee_id), None)
@@ -111,7 +119,7 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
     for (emp_id, sow_id) in sorted(keys, key=lambda k: (k[1] or 0, employees.get(k[0]).name if employees.get(k[0]) else "")):
         emp = employees.get(emp_id)
         sow = sow_by_id.get(sow_id)
-        a = actual.get((emp_id, sow_id), {"hours": 0.0, "dates": set(), "job_codes": set(), "team": None, "managers": set()})
+        a = actual.get((emp_id, sow_id)) or _blank()
         fl = forecast.get((sow_id, emp_id))
         ros = next((r for r in roster if r.employee_id == emp_id), None)
         wdays, hols = _working_days(db, month, emp.location if emp else "India", ros.onboard_date if ros else None,
@@ -119,6 +127,8 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
         leave_days = leaves.get(emp_id, 0.0)
         expected = max(len(wdays) - leave_days, 0)
         actual_days = a["hours"] / hpd
+        logged_days = a["logged_hours"] / hpd
+        unapproved = {st: h / hpd for st, h in a["unapproved"].items()}
         fc_days = float((fl.mandays or {}).get(month, 0)) if fl else 0.0
         bill = fl.bill_rate_day if fl else 0.0
         cost_rate = fl.cost_rate_day if fl and fl.cost_rate_day else (emp.cost_rate_day if emp else 0.0)
@@ -129,14 +139,19 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
             "role": fl.role if fl else None, "job_codes": sorted(a["job_codes"]), "approving_managers": sorted(a["managers"]),
             "working_days": len(wdays), "holidays": hols, "leave_days": leave_days, "expected_days": r2(expected),
             "forecast_days": r2(fc_days), "actual_hours": r2(a["hours"]), "actual_days": r2(actual_days),
-            "variance_days": r2(actual_days - fc_days), "bill_rate_day": bill, "cost_rate_day": cost_rate,
+            "variance_days": r2(actual_days - fc_days), "logged_days": r2(logged_days),
+            "pending_days": r2(unapproved.get("Pending", 0.0)), "not_submitted_days": r2(unapproved.get("Not Submitted", 0.0)),
+            "unapproved_days": r2(sum(unapproved.values())), "bill_rate_day": bill, "cost_rate_day": cost_rate,
             "invoiceable_value": r2(actual_days * bill), "cost": r2(actual_days * cost_rate),
             "no_rate": fl is None, "on_roster": emp_id in roster_emp_ids,
         }
         lines.append(line)
-        if emp_id in roster_emp_ids and actual_days + 0.001 < expected:
+        for st, d in sorted(unapproved.items()):
+            unapproved_time.append({"staff_name": line["staff_name"], "emp_code": line["emp_code"], "sow_number": line["sow_number"],
+                                    "status": st, "days": r2(d)})
+        if emp_id in roster_emp_ids and logged_days + 0.001 < expected:
             defaulters.append({"staff_name": line["staff_name"], "emp_code": line["emp_code"], "sow_number": line["sow_number"],
-                               "expected_days": line["expected_days"], "logged_days": line["actual_days"],
+                               "expected_days": line["expected_days"], "logged_days": line["logged_days"],
                                "missing_dates": missing_dates[:31]})
 
     logged_emp = {t.employee_id for t in ts_account}
@@ -164,7 +179,8 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
         "exceptions": {
             "defaulters": defaulters, "missing_from_ctr": missing,
             "not_on_roster": [{"staff_name": n, "emp_code": c} for n, c in not_on_roster],
-            "unmapped_job_codes": [{"job_code": k, "hours": r2(v["hours"]), "staff": sorted(v["staff"]),
+            "unapproved_time": unapproved_time,
+            "unmapped_job_codes": [{"job_code": k, "hours": r2(v["hours"]), "days": r2(v["hours"] / hpd), "staff": sorted(v["staff"]),
                                     "project_description": v["project_description"]} for k, v in unmapped.items()],
             "lines_without_rate": [{"staff_name": ln["staff_name"], "sow_number": ln["sow_number"]} for ln in lines if ln["no_rate"] and ln["actual_days"]],
         },
