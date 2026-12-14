@@ -268,7 +268,7 @@ def test_only_pmo_and_finance_upload_and_each_upload_is_audited(c):
     from app.db import SessionLocal
     from app.models import AuditLog
     with SessionLocal() as db:
-        logs = [a for a in db.query(AuditLog).filter(AuditLog.entity == "SowTracker", AuditLog.action == "import")]
+        logs = [a for a in db.query(AuditLog).filter(AuditLog.entity == "SowTracker", AuditLog.action == "import").order_by(AuditLog.id)]
     assert len(logs) >= 2
     last = logs[-1]
     assert last.entity_id == acc and last.detail["file"] == "tracker.xlsx" and last.detail["rows"] == 1
