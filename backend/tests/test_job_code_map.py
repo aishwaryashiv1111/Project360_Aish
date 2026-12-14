@@ -102,7 +102,7 @@ def lines(c, h, month):
 
 def audit_rows(entity):
     from app.db import SessionLocal
-    from app.models import AuditLog
+    from app.models import Sow, AuditLog
     with SessionLocal() as db:
         return [(a.action, a.detail) for a in db.query(AuditLog).filter(AuditLog.entity == entity)]
 
@@ -412,12 +412,12 @@ def test_alias_cannot_be_another_accounts_name(c, setup):
 
 def test_invoiced_month_lines_are_held(c, setup):
     from app.db import SessionLocal
-    from app.models import Invoice, Timesheet
+    from app.models import Invoice, Sow, Timesheet
     h = login(c, "pmohead")
     sid = sow_ids(c, h)["SOW-VODA-2026-0005"]
     with SessionLocal() as db:
         cols = Invoice.__table__.columns
-        inv = Invoice(sow_id=sid, period="2030-04", kind="Monthly", status="Draft")
+        inv = Invoice(sow_id=sid, project_id=db.get(Sow, sid).project_id, period="2030-04", kind="Monthly", status="Draft")
         for col in cols:  # fill any other required column with a harmless value
             if not col.nullable and col.default is None and not col.primary_key and getattr(inv, col.name) is None:
                 setattr(inv, col.name, 0 if str(col.type) in ("FLOAT", "INTEGER") else "T")
