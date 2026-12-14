@@ -8,3 +8,6 @@ frontend/dist/
 backend/exports/
 .venv/
 .DS_Store
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
