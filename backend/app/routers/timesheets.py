@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..integrations import zoho
-from ..models import (Account, Employee, Holiday, JobCodeMap, Leave, Reconciliation, RosterEntry, Sow, Timesheet)
+from ..models import (Account, ClientAlias, Employee, Holiday, JobCodeMap, Leave, Reconciliation, RosterEntry, Sow, Timesheet)
 from ..security import audit, current_user, require, strip_cost
+from ..services import job_code_map as jcm
 from ..services import recon_service
 from ..services.common import get_or_404, month_bounds, r2
 from .crud import crud_router
@@ -47,13 +48,104 @@ roster_crud.routes = [r for r in roster_crud.routes if not (getattr(r, "methods"
 @router.get("/job-codes")
 def job_codes(db: Session = Depends(get_db), user=Depends(current_user)):
     sows = {s.id: s.number for s in db.query(Sow)}
-    return [{**m.to_dict(), "sow_number": sows.get(m.sow_id)} for m in db.query(JobCodeMap).order_by(JobCodeMap.job_code)]
+    accs = {a.id: a.name for a in db.query(Account)}
+    return [{**m.to_dict(), "sow_number": sows.get(m.sow_id), "account": accs.get(m.account_id)}
+            for m in db.query(JobCodeMap).order_by(JobCodeMap.job_code)]
 
 
 jobcode_crud = crud_router(JobCodeMap, "/job-codes", ["job_code", "sow_id", "team", "client_code", "budget_group", "description", "comments",
-                                                   "client_lead", "wbs", "cost_centre", "auc", "item_status", "bill_rate_day"],
+                                                   "client_lead", "wbs", "cost_centre", "auc", "item_status", "bill_rate_day",
+                                                   "project_name", "account_id"],
                            PMO, ("job_code", "sow_id"))
 jobcode_crud.routes = [r for r in jobcode_crud.routes if not (getattr(r, "methods", None) == {"GET"})]
+
+
+@router.post("/job-codes/upload")
+async def upload_job_codes(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    """Job-code map (.xlsx or CSV): Job, Project, Client, SOW, Work item code, Budget group, Description, WBS, CC, AUC,
+    Day rate (E07-S07). Maps the timesheet lines that had no SOW (except in signed-off or invoiced months, which are held)
+    and lists those still unmapped."""
+    from ..services import reference_upload as ru
+    raw = await file.read()
+    try:
+        result = jcm.upload(db, ru.read_table(raw, file.filename))
+    except ru.UploadError as e:
+        db.rollback()
+        raise HTTPException(422, str(e))
+    applied = jcm.apply_to_unmapped(db)
+    result["mapped_lines"], result["held_lines"] = applied["mapped"], applied["held"]
+    db.flush()
+    result["unmapped"] = jcm.unmapped(db)
+    audit(db, user, "upload", "JobCodeMap", None, {"file": file.filename, "rows": result["rows"], "created": result["created"],
+                                                   "updated": result["updated"], "skipped": len(result["skipped"]),
+                                                   "mapped_lines": result["mapped_lines"],
+                                                   "held_lines": result["held_lines"]})
+    db.commit()
+    return result
+
+
+@router.get("/job-codes/unmapped")
+def unmapped_lines(month: str | None = None, db: Session = Depends(get_db), user=Depends(require(*PMO_FIN_MGT))):
+    """Timesheet lines with no SOW: person, job, project, client and days (all months, or one month)."""
+    start, end = month_bounds(month) if month else (None, None)
+    return jcm.unmapped(db, start, end)
+
+
+# ---------------- client names (E07-S07): variants used in Zoho People / Analytics for an account. Project 360 data;
+# the Zoho CRM account is read-only here.
+def _alias_dict(db: Session, a: ClientAlias) -> dict:
+    acc = db.get(Account, a.account_id)
+    return {**a.to_dict(), "account": acc.name if acc else None}
+
+
+@router.get("/client-aliases")
+def client_aliases(db: Session = Depends(get_db), user=Depends(current_user)):
+    return [_alias_dict(db, a) for a in db.query(ClientAlias).order_by(ClientAlias.alias)]
+
+
+def _check_alias(db: Session, data: dict, own_id: int | None = None) -> tuple[str, int]:
+    alias = str(data.get("alias") or "").strip()
+    if not alias:
+        raise HTTPException(422, "Enter the client name as it appears in the timesheets")
+    try:
+        account_id = int(data.get("account_id"))
+    except (TypeError, ValueError):
+        account_id = None
+    if not account_id or not db.get(Account, account_id):
+        raise HTTPException(422, "Choose the account")
+    clash = next((a for a in db.query(ClientAlias) if jcm.norm(a.alias) == jcm.norm(alias) and a.id != own_id), None)
+    if clash:
+        raise HTTPException(409, f"'{clash.alias}' is already a client name for {db.get(Account, clash.account_id).name}")
+    return alias, account_id
+
+
+@router.post("/client-aliases")
+def add_client_alias(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    alias, account_id = _check_alias(db, data)
+    a = ClientAlias(alias=alias, account_id=account_id)
+    db.add(a)
+    db.flush()
+    audit(db, user, "create", "ClientAlias", a.id, {"alias": alias, "account_id": account_id})
+    db.commit()
+    return _alias_dict(db, a)
+
+
+@router.put("/client-aliases/{alias_id}")
+def edit_client_alias(alias_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    a = get_or_404(db, ClientAlias, alias_id)
+    a.alias, a.account_id = _check_alias(db, data, alias_id)
+    audit(db, user, "update", "ClientAlias", a.id, {"alias": a.alias, "account_id": a.account_id})
+    db.commit()
+    return _alias_dict(db, a)
+
+
+@router.delete("/client-aliases/{alias_id}")
+def delete_client_alias(alias_id: int, db: Session = Depends(get_db), user=Depends(require(*PMO))):
+    a = get_or_404(db, ClientAlias, alias_id)
+    db.delete(a)
+    audit(db, user, "delete", "ClientAlias", alias_id, {"alias": a.alias})
+    db.commit()
+    return {"ok": True}
 
 
 # ---------------- timesheets (CTR lines)
@@ -128,8 +220,8 @@ def _timelog_scope(db: Session, rows: list[dict], first, last) -> tuple[list[Tim
     old = [t for t in db.query(Timesheet).filter(Timesheet.source == zoho.TIMELOG_SOURCE, Timesheet.work_date >= first,
                                                   Timesheet.work_date <= last)
            if (t.emp_code or "").lower() in codes or (not t.emp_code and (t.staff_name or "").lower() in names)]
-    maps = {m.job_code.strip().lower(): m.sow_id for m in db.query(JobCodeMap)}
-    sow_ids = {maps.get((r.get("job_code") or "").strip().lower()) for r in rows} | {t.sow_id for t in old}
+    matcher = jcm.Matcher(db)
+    sow_ids = {(m.sow_id if (m := matcher.match_line(r)) else None) for r in rows} | {t.sow_id for t in old}
     sow_ids.discard(None)
     proj_acc = {p.id: p.account_id for p in db.query(Project)}
     accounts = {proj_acc.get(s.project_id) for s in db.query(Sow).filter(Sow.id.in_(sow_ids or {-1}))}

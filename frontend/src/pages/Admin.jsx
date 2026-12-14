@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, fmt } from '../api'
-import { Badge, CURRENCIES, FormModal, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
+import { Badge, CURRENCIES, FormModal, Table, Tabs, opts, useAction, useApp, useLoad } from '../components/ui'
 
 const ROLES = ['admin', 'sales', 'pmo', 'finance', 'management'].map((r) => ({ v: r, l: r }))
 const TITLES = ['Administrator', 'CFO', 'Account Head', 'Sales Director', 'SOW Lead', 'PMO Lead', 'PMO Head', 'Finance Manager'].map((t) => ({ v: t, l: t }))
@@ -23,7 +23,7 @@ export default function Admin() {
   const { user } = useApp()
   const [tab, setTab] = useState('Rate card')
   const { cfg } = useApp()
-  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', ...(['admin', 'finance', 'management', 'pmo'].includes(user.role) ? ['Budgets'] : []), ...(cfg.features?.follow_ups ? ['Follow-up rules'] : []), ...(cfg.features?.conversations ? ['WhatsApp templates'] : []), ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
+  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', ...(['admin', 'finance', 'management', 'pmo'].includes(user.role) ? ['Budgets'] : []), ...(cfg.features?.follow_ups ? ['Follow-up rules'] : []), ...(cfg.features?.conversations ? ['WhatsApp templates'] : []), ...(['admin', 'pmo'].includes(user.role) ? ['Client names'] : []), ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
   return (
     <>
       <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>
@@ -85,6 +85,7 @@ export default function Admin() {
           fields={[{ k: 'name', label: 'Template name (as in Meta)', required: true }, { k: 'language', label: 'Language code', placeholder: 'en, en_US, en_GB' },
             { k: 'body', label: 'Body text (use {{1}}, {{2}} for variables)', type: 'textarea', full: true, required: true }, { k: 'params', label: 'Number of variables', type: 'number' },
             { k: 'active', label: 'Active', type: 'checkbox' }]} /></>}
+      {tab === 'Client names' && <ClientNames />}
       {tab === 'Audit log' && <AuditLog />}
     </>
   )
@@ -94,4 +95,16 @@ function AuditLog() {
   const [rows] = useLoad('/admin/audit?limit=300')
   return <div className="card flush"><Table rows={rows} cols={[{ h: 'When', r: (a) => new Date(a.created_at).toLocaleString('en-GB') }, { h: 'User', k: 'user' },
     { h: 'Action', k: 'action' }, { h: 'Entity', r: (a) => `${a.entity}${a.entity_id ? ` #${a.entity_id}` : ''}` }, { h: 'Detail', r: (a) => <span className="mono small">{JSON.stringify(a.detail).slice(0, 120)}</span> }]} /></div>
+}
+
+
+function ClientNames() {
+  const [accounts] = useLoad('/crm/accounts')
+  return <>
+    <p className="muted">Client names used in Zoho People and Zoho Analytics timesheets (for example Vodafone Group or Vodafone VOIS) and the account each one belongs to.
+      The job-code map and timesheet matching use them. The account itself is not changed.</p>
+    <CrudTab path="/client-aliases" title="client name"
+      cols={[{ h: 'Client name in timesheets', k: 'alias' }, { h: 'Account', k: 'account' }, { h: 'Added', r: (a) => fmt.date(a.created_at) }]}
+      fields={[{ k: 'alias', label: 'Client name as in the timesheets', required: true }, { k: 'account_id', label: 'Account', type: 'select', num: true, required: true, options: opts(accounts) }]} />
+  </>
 }

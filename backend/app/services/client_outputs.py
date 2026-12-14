@@ -200,12 +200,16 @@ def timesheet_pack(db: Session, sow: Sow, month: str) -> dict:
     """Days per person per client work item for one SOW-month, valued at the work item's (or person's) day rate."""
     start, end = month_bounds(month)
     hpd = settings.hours_per_day
-    items = {m.job_code: m for m in db.query(JobCodeMap).filter(JobCodeMap.sow_id == sow.id)}
+    maps = db.query(JobCodeMap).filter(JobCodeMap.sow_id == sow.id).all()
+    by_id = {m.id: m for m in maps}
+    items = {m.job_code: m for m in maps}
     emps = {e.id: e for e in db.query(Employee)}
     agg = defaultdict(float)
     for t in db.query(Timesheet).filter(Timesheet.sow_id == sow.id, Timesheet.work_date >= start, Timesheet.work_date <= end,
                                         Timesheet.approval_status == "Approved"):
-        agg[(t.employee_id, t.staff_name, t.job_code or "")] += t.hours
+        # the work item the line matched (a generic job maps by job + project + client, E07-S07), else its job code
+        it = by_id.get(t.job_code_map_id) or items.get(t.job_code or "")
+        agg[(t.employee_id, t.staff_name, it.job_code if it else (t.job_code or ""))] += t.hours
     po = (db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == sow.id, PurchaseOrder.po_number.isnot(None))
           .order_by(PurchaseOrder.id.desc()).first())
     detail = []
@@ -216,7 +220,7 @@ def timesheet_pack(db: Session, sow: Sow, month: str) -> dict:
         rate = _rate_for(db, sow, emp_id, it)
         detail.append({
             "Supplier": "Sandhata", "Name": emps[emp_id].name if emp_id in emps else staff,
-            "Project Code": (it.client_code if it and it.client_code else code), "Budget Group": it.budget_group if it else None,
+            "Project Code": (it.client_code if it and it.client_code else (it.job_name if it and it.job_name else code)), "Budget Group": it.budget_group if it else None,
             "Description": (it.description if it and it.description else None), "Additional Comments": it.comments if it else None,
             "Effort in Days": days, "Rate": rate, "Value": r2(days * rate),
             "Project Manager / Lead": it.client_lead if it else None, "WBS": it.wbs if it else None,

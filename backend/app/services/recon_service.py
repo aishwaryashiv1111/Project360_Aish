@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import (RECON_FLOW, Account, Employee, ForecastLine, Holiday, JobCodeMap, Leave, Project, Reconciliation,
+from ..models import (RECON_FLOW, Account, Employee, ForecastLine, Holiday, Leave, Project, Reconciliation,
                       RosterEntry, Sow, Timesheet, User)
 from . import events
 from .common import month_bounds, month_days, r2
@@ -25,15 +25,8 @@ REVIEW_TITLES = {"SOW Lead Reviewed": ("SOW Lead", "PMO Lead", "PMO Head"),
 
 
 def apply_job_code_map(db: Session, start, end) -> int:
-    maps = {m.job_code.strip().lower(): m for m in db.query(JobCodeMap).all()}
-    n = 0
-    q = db.query(Timesheet).filter(Timesheet.work_date >= start, Timesheet.work_date <= end, Timesheet.sow_id.is_(None))
-    for ts in q:
-        m = maps.get((ts.job_code or "").strip().lower())
-        if m:
-            ts.sow_id, ts.team = m.sow_id, ts.team or m.team
-            n += 1
-    return n
+    from .job_code_map import apply_to_unmapped
+    return apply_to_unmapped(db, start, end)["mapped"]
 
 
 def _working_days(db: Session, month: str, location: str, onboard, offboard) -> tuple[list, int]:
