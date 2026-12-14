@@ -142,6 +142,12 @@ function Ctr() {
     setBusy(true)
     try { const r = await act(() => api.post('/timesheets/sync', { month, source })); showMsg(r); reload() } finally { setBusy(false) }
   }
+  const uploadRef = async (e, path, what) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return
+    const r = await act(() => api.upload(path, f)); if (!r) return
+    const skipped = r.skipped.length ? ` · ${r.skipped.length} skipped (${r.skipped.slice(0, 3).map((s) => `row ${s.row}: ${s.reason}`).join('; ')}${r.skipped.length > 3 ? '; …' : ''})` : ''
+    toast(`${what} uploaded: ${r.rows} rows · ${r.created} new · ${r.updated} updated${skipped}`)
+  }
   const showMsg = (r) => toast(`${r.source === 'zoho_people' ? 'Zoho People' : 'Zoho Analytics'} (${r.mode}): ${r.rows} lines · ${r.created} new · ${r.updated} updated`)
   const byPerson = {}
   ;(rows || []).forEach((t) => { const k = t.staff_name; byPerson[k] = byPerson[k] || { staff_name: k, emp_code: t.emp_code, hours: 0, days: new Set(), jobs: new Set(), sows: new Set() }
@@ -157,9 +163,12 @@ function Ctr() {
             const f = e.target.files[0]; if (!f) return
             const r = await act(() => api.upload('/timesheets/upload-ctr', f)); toast(`CTR uploaded: ${r.rows} lines · ${r.created} new · ${r.updated} updated · ${r.unknown_staff_lines} with unknown staff`); reload()
           }} /></label>
+          <label className="btn">Upload leave<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => uploadRef(e, '/leaves/upload', 'Leave')} /></label>
+          <label className="btn">Upload holidays<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={(e) => uploadRef(e, '/holidays/upload', 'Holidays')} /></label>
           <label className="row small" style={{ display: 'flex' }}><input type="checkbox" style={{ width: 'auto' }} checked={onlyUnmapped} onChange={(e) => setOnly(e.target.checked)} /> Unmapped lines only</label>
         </div>
-        <p className="small muted" style={{ marginBottom: 0 }}>The CSV may be long (one row per person per day) or wide (one column per day of the month). Columns: Staff Name, Employee ID, Job Code, Project Description, Approving Manager, Date, Hours.</p>
+        <p className="small muted" style={{ marginBottom: 0 }}>The CSV may be long (one row per person per day) or wide (one column per day of the month). Columns: Staff Name, Employee ID, Job Code, Project Description, Approving Manager, Date, Hours.<br />
+          Leave sheet: Employee ID (or Zoho ID or Email), Date (or From and To), Days, Leave Type. Holidays: Location, Date, Name. Uploading a file again updates it in place.</p>
       </div>
       <div className="card flush">
         <h2>{fmt.month(month)}: {rows?.length ?? 0} CTR lines, {Object.keys(byPerson).length} people</h2>
