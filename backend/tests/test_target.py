@@ -52,7 +52,8 @@ def test_zoho_crm_webhook_token(c):
 def test_post_to_accounting_payments_and_write_off(c):
     fin, cfo = login(c, "finance"), login(c, "cfo")
     pmo = login(c, "sowlead")
-    nb = next(s for s in c.get("/api/sows", headers=pmo).json() if s["account"] == "Northbridge Bank" and s["status"] == "Signed")  # UK entity -> Xero
+    nb = next(s for s in c.get("/api/sows", headers=pmo).json()  # UK entity -> Xero; the seeded SOW, not one a SOW tracker import test added
+              if s["account"] == "Northbridge Bank" and s["status"] == "Signed" and s["number"].startswith("SOW-NORT-"))
     ms = c.post(f"/api/sows/{nb['id']}/milestones", json={"name": "Design sign-off", "amount": 15000, "due_date": "2026-12-15"}, headers=pmo).json()
     c.post(f"/api/milestones/{ms['id']}/complete", headers=pmo)
     inv = c.post(f"/api/invoices/milestone/{ms['id']}", json={"override_reason": "Billing ahead of PO agreed by CFO"}, headers=fin).json()

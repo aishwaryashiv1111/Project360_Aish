@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, fmt } from '../api'
 import { Badge, Modal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
-import { SowTrackerButton } from '../components/ClientOutputs'
+import { SowTrackerButton, SowTrackerImportButton } from '../components/ClientOutputs'
 
 const MODELS = ['Time & Material', 'Fixed Price', 'Milestone', 'Retainer']
 
@@ -15,7 +15,7 @@ export function Sows() {
   return (
     <>
       <div className="page-head"><div><h1>Statements of work</h1><p>New SOWs are created from a project (PMO inbox → project → New SOW).</p></div>
-        <SowTrackerButton accounts={accounts} /></div>
+        <div className="row"><SowTrackerImportButton accounts={accounts} /><SowTrackerButton accounts={accounts} /></div></div>
       <Tabs tabs={['All', 'In progress', 'Signed']} on={tab} set={setTab} />
       <div className="card flush">
         <Table rows={rows?.filter(filt)} onRow={(s) => nav(`/sows/${s.id}`)} cols={[
