@@ -123,6 +123,16 @@ def compute(db: Session, today: date | None = None) -> list[dict]:
             if open_tasks:
                 out.append(_x("PMO", "medium", "onboarding", f"{p.code}: onboarding has {open_tasks} open step(s)", p.name, f"/projects/{p.id}"))
 
+    # E09-S07: timesheet packs sent to the client and not confirmed after the agreed working days
+    from .pack_confirmation import waiting
+    for pk, n in waiting(db, today, settings.confirmation_days):
+        s = sows.get(pk.sow_id)
+        row = _x("PMO", "high" if n > 2 * settings.confirmation_days else "medium", "pack_unconfirmed",
+                 f"{s.number if s else pk.sow_id} {pk.month} timesheet pack v{pk.version} waiting {n} working days for client confirmation",
+                 f"Sent {pk.sent_on.isoformat()} to {pk.sent_to}. Chase the client or record the reply.", f"/sows/{pk.sow_id}")
+        row.update(sow_id=pk.sow_id, sow_number=s.number if s else None, month=pk.month, version=pk.version, days_waiting=n)
+        out.append(row)
+
     # --- Finance
     for inv in db.query(Invoice).filter(Invoice.status == "Submitted"):
         if inv.due_date and inv.due_date < today:

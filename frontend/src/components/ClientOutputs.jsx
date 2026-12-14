@@ -1,7 +1,7 @@
 // Client and finance outputs: SOW tracker fields, client timesheet pack (e.g. Vodafone TRE), invoice register, bill-to companies.
 import { useState } from 'react'
 import { api, fmt, lastMonth } from '../api'
-import { FormModal, Modal, Table, opts, useAction, useApp, useLoad } from './ui'
+import { Badge, FormModal, Modal, Table, opts, useAction, useApp, useLoad } from './ui'
 
 const ROUTES = ['Fieldglass', 'Ariba', 'Oracle', 'Email', 'Intermediary', 'Direct'].map((x) => ({ v: x, l: x }))
 const TAX = { standard: 'Standard (entity VAT/GST)', zero_rated: 'Zero rated', reverse_charge: 'Reverse charge (no VAT)', exempt: 'Exempt', outside_scope: 'Outside scope' }
@@ -50,6 +50,7 @@ export function SowTrackerCard({ s, reload }) {
         </button>
         <span className="muted small">Budget Summary, Summary and Detailed timesheet, as the client's TRE workbook</span>
       </div>
+      <PackConfirmations s={s} month={month} />
       {edit && <FormModal title="Client SOW tracker fields" wide onClose={() => setEdit(false)} initial={s}
         fields={[
           { k: 'client_division', label: 'Client division (SOW column)', placeholder: 'e.g. VF-UK, VF-VOIS, VF-GROUP' },
@@ -74,6 +75,56 @@ export function SowTrackerCard({ s, reload }) {
       {note && <FormModal title="Status update" onClose={() => setNote(false)} initial={{ on: new Date().toISOString().slice(0, 10) }}
         fields={[{ k: 'on', label: 'Date', type: 'date' }, { k: 'text', label: 'Update', type: 'textarea', full: true, required: true }]}
         onSubmit={async (v) => { await act(() => api.post(`/sows/${s.id}/status-notes`, v), 'Added'); setNote(false); reload() }} />}
+    </div>
+  )
+}
+
+// E09-S07: the pack is sent to the client for confirmation before the month's T&M invoice is submitted.
+// A re-issue is a new version; only the latest version counts.
+const PACK_TONE = { Sent: 'amber', Confirmed: 'green', 'Changes requested': 'red' }
+
+export function PackConfirmations({ s, month }) {
+  const { user } = useApp()
+  const [rows, reload] = useLoad(`/sows/${s.id}/timesheet-pack/confirmations`)
+  const [form, setForm] = useState(null) // { kind: 'send' | 'reissue' | 'reply', month, pack }
+  const act = useAction()
+  const canEdit = ['pmo', 'finance', 'admin'].includes(user?.role)
+  const all = [...(rows || [])].reverse() // newest month and version first
+  const sentThisMonth = all.some((p) => p.month === month)
+  const today = new Date().toISOString().slice(0, 10)
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <b className="small">Client confirmation of the pack</b>
+        {canEdit && !sentThisMonth && <button className="sm" onClick={() => setForm({ kind: 'send', month })}>Mark {fmt.month(month)} sent</button>}
+      </div>
+      <Table rows={all} empty="No pack sent to the client yet" cols={[
+        { h: 'Month', r: (p) => fmt.month(p.month) }, { h: 'Version', r: (p) => <>v{p.version}{!p.latest && <span className="muted small"> (replaced)</span>}</> },
+        { h: 'Sent', r: (p) => <span className="small">{fmt.date(p.sent_on)} · {p.sent_by || '—'}<div className="muted">to {p.sent_to}</div></span> },
+        { h: 'Status', r: (p) => <Badge s={p.status} tone={p.latest ? PACK_TONE[p.status] : ''} /> },
+        { h: 'Reply', r: (p) => p.status === 'Sent' ? <span className="muted small">waiting</span>
+          : <span className="small">{fmt.date(p.confirmed_on)}{p.confirmed_by && ` · ${p.confirmed_by}`}{p.comment && <div className="muted">{p.comment}</div>}</span> },
+        { h: '', r: (p) => canEdit && p.latest && <div className="row" style={{ justifyContent: 'flex-end' }}>
+          {p.status === 'Sent' && <button className="sm primary" onClick={() => setForm({ kind: 'reply', month: p.month, pack: p })}>Record reply</button>}
+          <button className="sm" onClick={() => setForm({ kind: 'reissue', month: p.month, pack: p })}>Re-issue</button></div> }]} />
+      {form && form.kind !== 'reply' && <FormModal title={`${form.kind === 'send' ? 'Pack sent to client' : `Re-issue pack as v${form.pack.version + 1}`} · ${fmt.month(form.month)}`}
+        initial={{ sent_on: today, sent_to: form.pack?.sent_to || '' }} onClose={() => setForm(null)}
+        fields={[{ k: 'sent_on', label: 'Sent on', type: 'date', required: true },
+          { k: 'sent_to', label: 'Sent to (client recipient)', required: true, full: true, help: 'You are recorded as the sender' }]}
+        onSubmit={async (v) => {
+          await act(() => api.post(`/sows/${s.id}/timesheet-pack/send`, { month: form.month, reissue: form.kind === 'reissue', ...v }), form.kind === 'send' ? 'Pack marked sent' : 'Pack re-issued')
+          setForm(null); reload()
+        }} />}
+      {form?.kind === 'reply' && <FormModal title={`Client reply · ${fmt.month(form.month)} v${form.pack.version}`}
+        initial={{ status: 'Confirmed', replied_on: today }} onClose={() => setForm(null)}
+        fields={[{ k: 'status', label: 'Reply', type: 'select', options: ['Confirmed', 'Changes requested'].map((x) => ({ v: x, l: x })), required: true },
+          { k: 'replied_on', label: 'Date of the reply', type: 'date', required: true },
+          { k: 'confirmed_by', label: 'Confirmed by (client person)', help: 'Needed when confirmed' },
+          { k: 'comment', label: 'Changes asked for', type: 'textarea', full: true, help: 'Needed when changes are requested. Then re-issue the pack.' }]}
+        onSubmit={async (v) => {
+          await act(() => api.post(`/timesheet-pack-confirmations/${form.pack.id}/reply`, v), 'Reply recorded')
+          setForm(null); reload()
+        }} />}
     </div>
   )
 }

@@ -96,6 +96,8 @@ class Account(Model):
     short_code: Mapped[str | None] = mapped_column(String(20))  # client short name in trackers, e.g. VF
     invoice_prefix: Mapped[str | None] = mapped_column(String(20))  # e.g. VF, AVIVA, RBS
     invoice_number_format: Mapped[str | None] = mapped_column(String(60))  # e.g. {prefix}{yyyy}{mm}{dd}{seq:2}
+    # E09-S07: the month's T&M invoice stays in Draft until the client confirms the timesheet pack
+    invoice_needs_client_confirmation: Mapped[bool | None] = mapped_column(Boolean, default=False)
     contacts = relationship("Contact", back_populates="account", cascade="all, delete-orphan")
 
 
@@ -429,6 +431,27 @@ class Invoice(Model):
     bill_to_id: Mapped[int | None] = mapped_column(ForeignKey("bill_to_companies.id"))
     bill_to_name: Mapped[str | None] = mapped_column(String(200))  # company name as invoiced
     client_reference: Mapped[str | None] = mapped_column(String(200))  # the register's Comments: PO, SOW ref or person-month
+
+
+PACK_STATUSES = ["Sent", "Confirmed", "Changes requested"]
+
+
+class TimesheetPackConfirmation(Model):
+    """E09-S07: one version of a SOW-month's client timesheet pack sent for confirmation. A re-issue is a new version;
+    only the latest version counts."""
+    __tablename__ = "timesheet_pack_confirmations"
+    __table_args__ = (UniqueConstraint("sow_id", "month", "version"),)
+    sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7))  # YYYY-MM
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    sent_on: Mapped[date] = mapped_column(Date)
+    sent_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    sent_to: Mapped[str] = mapped_column(String(200))  # the client recipient(s), free text
+    status: Mapped[str] = mapped_column(String(30), default="Sent")  # Sent | Confirmed | Changes requested
+    confirmed_by: Mapped[str | None] = mapped_column(String(200))  # the client person who replied, free text
+    confirmed_on: Mapped[date | None] = mapped_column(Date)  # date of the client's reply (confirmation or change request)
+    comment: Mapped[str | None] = mapped_column(Text)  # the changes the client asked for
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=now, onupdate=now)
 
 
 # ---------------------------------------------------------------- platform

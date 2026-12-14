@@ -52,9 +52,19 @@ def _route_refusal(inv: Invoice, to: str, route: str | None) -> str | None:
     return None
 
 
+LEAVE_DRAFT = ("Milestone Submitted", "Submitted")  # the first step of every route
+
+
+def confirmation_block(db: Session, inv: Invoice) -> str | None:
+    """E09-S07: why the month's T&M invoice must stay in Draft until the client confirms the timesheet pack."""
+    from .pack_confirmation import invoice_block
+    return invoice_block(db, inv)
+
+
 def allowed_transitions(db: Session, inv: Invoice) -> list[str]:
     route = route_for(db.get(Sow, inv.sow_id))
-    return [t for t in TRANSITIONS.get(inv.status, []) if not _route_refusal(inv, t, route)]
+    held = confirmation_block(db, inv) is not None
+    return [t for t in TRANSITIONS.get(inv.status, []) if not _route_refusal(inv, t, route) and not (held and t in LEAVE_DRAFT)]
 
 
 def po_for(db: Session, sow: Sow) -> PurchaseOrder | None:
@@ -200,6 +210,9 @@ def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
         raise HTTPException(400, f"Already posted to {accounting.SYSTEMS.get(inv.accounting_system, inv.accounting_system)} as {inv.accounting_number}")
     if inv.status not in ("Draft", "GRN Approved", "Milestone Submitted"):
         raise HTTPException(400, f"Invoice is {inv.status}; it can be posted while Draft or awaiting GRN")
+    held = confirmation_block(db, inv)  # E09-S07: no legal invoice in Books / Xero before the client confirms the pack
+    if held:
+        raise HTTPException(400, held)
     if not inv.number:
         from .client_outputs import client_invoice_number
         inv.number = client_invoice_number(db, inv)
@@ -285,6 +298,10 @@ def transition(db: Session, inv: Invoice, to: str, user: User, fieldglass_ref=No
         raise HTTPException(400, refusal)
     if to not in TRANSITIONS.get(inv.status, []):
         raise HTTPException(400, f"Cannot move invoice from {inv.status} to {to}")
+    if to in LEAVE_DRAFT:
+        held = confirmation_block(db, inv)
+        if held:
+            raise HTTPException(400, held)
     if to == "Cancelled" and inv.status == "Submitted":
         raise HTTPException(400, "This invoice is with the client. Request a write-off instead; Finance must approve it.")
     if to == "Milestone Submitted":

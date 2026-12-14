@@ -85,3 +85,10 @@ Sheets and formulas match the template: **Detailed timesheet** (with totals and 
 **Capped T&M billing.** When "Cap each month's T&M invoice at that month's milestone" is set on the SOW, the month-end
 invoice is the lower of the timesheet value and that month's milestone (Nov-26: 65 days = £30,120, invoiced £30,012),
 the milestone is marked invoiced, and the timesheet lines are kept on the invoice as the breakdown.
+
+**Client confirmation (E09-S07).** On the SOW, under the pack download, mark each month's pack *Sent to client* (date,
+recipient; you are the sender), then record the client's reply: *Confirmed* (by whom, date) or *Changes requested*
+(comment). A re-issued pack is a new version; only the latest counts. When the account's billing setting *Invoice needs
+client confirmation* is on, the month's T&M invoice stays in Draft (no Fieldglass milestone, submission or Books / Xero
+posting) until the latest version is Confirmed. Packs still waiting after `CONFIRMATION_DAYS` working days (default 5)
+appear in Exceptions.

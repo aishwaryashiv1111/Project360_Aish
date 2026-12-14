@@ -472,6 +472,11 @@ def seed_client_templates(db: Session):
                              project_description=desc, approving_manager=lead, approval_status="Approved", sow_id=tre.id,
                              team="TRE Domain", source="zoho_people", external_id=f"demo-tre-{code}-{d.isoformat()}"))
 
+    # E09-S07: the Nov-26 pack went to the client on 2 Dec and is still waiting for confirmation (shows in Exceptions)
+    from .models import TimesheetPackConfirmation
+    db.add(TimesheetPackConfirmation(sow_id=tre.id, month="2026-11", version=1, sent_on=date(2026, 12, 2), sent_by_id=pmo.id,
+                                     sent_to="TRE domain lead (client)", status="Sent"))
+
     # ---- VF-GROUP SOW billed to Vodafone Procurement Company: no UK VAT, VPC invoice numbering
     grp = sow_service.create_sow(db, p_vf, tpl, "TaaS Support - FY27 Q3", 45000, date(2026, 10, 1), date(2026, 12, 31), None, "Milestone", admin)
     grp.client_division, grp.procurement_route, grp.client_ref = "VF-GROUP", "Ariba", "CPR-520023"

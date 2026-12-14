@@ -10,6 +10,8 @@ const FINANCE_FIELDS = [
   { k: 'invoice_prefix', label: 'Invoice prefix', placeholder: 'e.g. VF' },
   { k: 'invoice_number_format', label: 'Invoice number format', placeholder: '{prefix}{yyyy}{mm}{dd}{seq:2}',
     help: 'Tokens: {prefix} {yyyy} {yy} {mm} {dd} (service period end) {seq:2} {run:5}. Empty = Books / Xero numbering' },
+  { k: 'invoice_needs_client_confirmation', label: 'Invoice needs client confirmation', type: 'checkbox', full: true,
+    help: 'The month’s T&M invoice stays in Draft until the client confirms that month’s timesheet pack' },
 ]
 
 const CONTACT_FIELDS = [{ k: 'name', label: 'Name', required: true }, { k: 'title', label: 'Title' }, { k: 'email', label: 'Email', type: 'email' },
@@ -120,7 +122,8 @@ export function AccountDetail() {
           <div className="meta"><div><span>Procurement</span><b>{a.procurement_system || '—'}</b></div><div><span>Website</span><b>{a.website || '—'}</b></div>
             <div><span>Zoho CRM id</span><b>{a.zoho_id || '—'}</b></div>
             <div><span>BU ID</span><b>{a.bu_id || '—'}</b></div><div><span>Short code</span><b>{a.short_code || '—'}</b></div>
-            <div><span>Invoice numbering</span><b className="mono">{a.invoice_prefix ? `${a.invoice_prefix} · ${a.invoice_number_format || ''}` : 'Books / Xero numbering'}</b></div></div></div>
+            <div><span>Invoice numbering</span><b className="mono">{a.invoice_prefix ? `${a.invoice_prefix} · ${a.invoice_number_format || ''}` : 'Books / Xero numbering'}</b></div>
+            <div><span>Invoice needs client confirmation</span><b>{a.invoice_needs_client_confirmation ? 'Yes' : 'No'}</b></div></div></div>
       </div>
       <BillToCompanies accountId={a.id} canEdit={['finance', 'pmo', 'admin'].includes(user.role)} />
       {show === 'edit' && <FormModal title={zoho ? 'Billing settings (Project 360 only)' : 'Edit account'} initial={a} onClose={() => setShow(null)}
