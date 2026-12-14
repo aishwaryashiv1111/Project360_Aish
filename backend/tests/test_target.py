@@ -80,7 +80,7 @@ def test_post_to_accounting_payments_and_write_off(c):
 
 
 def test_rate_exception_blocks_sow_until_approved(c):
-    pmo, cfo = login(c, "sowlead"), login(c, "cfo")
+    pmo, cfo = login(c, "pmolead"), login(c, "cfo")  # a SOW is approved by a PMO Lead or PMO Head (story #3)
     ext = next(s for s in c.get("/api/sows", headers=pmo).json() if s["sow_type"] == "Extension")
     c.post(f"/api/sows/{ext['id']}/transition", json={"to": "In Review"}, headers=pmo)
     r = c.post(f"/api/sows/{ext['id']}/transition", json={"to": "Approved"}, headers=pmo)

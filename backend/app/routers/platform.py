@@ -11,7 +11,7 @@ from ..config import settings
 from ..db import get_db
 from ..integrations import zoho
 from ..models import (AuditLog, Deal, Entity, Event, FxRate, IntegrationRun, Invoice, Project, RateCard, Sow, User, Webhook)
-from ..security import current_user, require
+from ..security import current_user, require, strip_cost
 from ..services import events, report_service
 from ..services.common import get_or_404
 from .crud import crud_router
@@ -25,7 +25,7 @@ entities_router = crud_router(Entity, "/admin/entities", ["code", "name", "curre
                                                           "accounting_tax_code", "accounting_account_code", "accounting_org_id"], ("finance",), ("code", "name"))
 fx_router = crud_router(FxRate, "/admin/fx-rates", ["currency", "rate_to_reporting"], ("finance",), ("currency", "rate_to_reporting"))
 ratecard_router = crud_router(RateCard, "/rate-cards", ["role", "location", "currency", "bill_rate_day", "cost_rate_day"],
-                              ("finance", "pmo"), ("role",), order=RateCard.role)
+                              ("finance", "pmo"), ("role",), order=RateCard.role, strip=strip_cost)
 
 VIEW = ("management", "finance", "pmo", "sales")
 FINANCIAL_ROLES = ("admin", "management", "finance", "pmo")
@@ -44,7 +44,7 @@ def dashboard(year: int | None = None, db: Session = Depends(get_db), user=Depen
 
 
 @reports.get("/monthly")
-def monthly(year: int | None = None, db: Session = Depends(get_db), user=Depends(require(*VIEW))):
+def monthly(year: int | None = None, db: Session = Depends(get_db), user=Depends(require("management", "finance", "pmo"))):
     return {"currency": settings.reporting_currency, "rows": report_service.monthly(db, year or date.today().year)}
 
 
@@ -200,7 +200,7 @@ def del_hook(hid: int, db: Session = Depends(get_db), user=Depends(require("admi
 
 
 @integrations.get("/events")
-def list_events(limit: int = 100, db: Session = Depends(get_db), user=Depends(current_user)):
+def list_events(limit: int = 100, db: Session = Depends(get_db), user=Depends(require("pmo", "finance", "management"))):
     return [e.to_dict() for e in db.query(Event).order_by(Event.id.desc()).limit(min(limit, 500))]
 
 

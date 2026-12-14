@@ -111,11 +111,11 @@ export function ProjectDetail() {
           { h: 'Status', r: (s) => <Badge s={s.status} /> }, { h: 'PO', r: (s) => s.po_status ? <Badge s={s.po_status} /> : '—' },
         ]} />
       </div>
-      <div className="card flush">
+      {p.invoices && <div className="card flush">
         <h2>Invoices</h2>
         <Table rows={p.invoices} cols={[{ h: 'Number', r: (i) => i.number || 'Draft' }, { h: 'Kind', k: 'kind' }, { h: 'Period', k: 'period' },
           { h: 'Total', n: 1, r: (i) => fmt.money(i.total, i.currency) }, { h: 'Status', r: (i) => <Badge s={i.status} /> }]} />
-      </div>
+      </div>}
       {show === 'sow' && <NewSowModal project={p} onClose={() => setShow(null)} />}
       {show === 'edit' && <FormModal title="Edit project" initial={p} onClose={() => setShow(null)}
         fields={[{ k: 'name', label: 'Name', full: true }, { k: 'pm_id', label: 'Project manager', type: 'select', num: true, options: opts(users?.filter((u) => u.role === 'pmo')) },

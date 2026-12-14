@@ -11,7 +11,7 @@ export default function Reports() {
   const { user } = useApp()
   const finance = ['admin', 'management', 'finance', 'pmo'].includes(user.role)
   const [pnl] = useLoad(finance ? `/reports/pnl?year=${year}` : null)
-  const [monthly] = useLoad(`/reports/monthly?year=${year}`)
+  const [monthly] = useLoad(finance ? `/reports/monthly?year=${year}` : null)
   const [pipe] = useLoad('/reports/pipeline')
   const [rec] = useLoad(finance ? '/reports/receivables' : null)
   const [umonth, setUmonth] = useState(new Date().toISOString().slice(0, 7))
@@ -34,7 +34,7 @@ export default function Reports() {
         <div><h1>Reports &amp; P&amp;L</h1><p>Revenue, cost and margin for management, in {cur} at the configured FX rates.</p></div>
         <div className="row">
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ width: 110 }}>{[0, 1, 2].map((d) => <option key={d}>{new Date().getFullYear() - d}</option>)}</select>
-          {(finance || ['Revenue & cost by month', 'Pipeline'].includes(tab)) && <button onClick={() => api.download(`/reports/export/${{ 'P&L': 'pnl', 'Revenue & cost by month': 'monthly', Pipeline: 'pipeline', Receivables: 'receivables' }[tab]}.csv?year=${year}`, `project360_${tab}.csv`)}>Export CSV</button>}
+          {finance && <button onClick={() => api.download(`/reports/export/${{ 'P&L': 'pnl', 'Revenue & cost by month': 'monthly', Pipeline: 'pipeline', Receivables: 'receivables' }[tab]}.csv?year=${year}`, `project360_${tab}.csv`)}>Export CSV</button>}
           {['admin', 'finance', 'pmo'].includes(user.role) && <button className="primary" onClick={() => act(() => api.post('/integrations/zoho-analytics/push', { year }), 'Reporting tables pushed to Zoho Analytics')}>Push to Zoho Analytics</button>}
         </div>
       </div>
@@ -44,7 +44,7 @@ export default function Reports() {
         <Kpi label="Gross margin" value={m(T.margin_incl_unbilled)} sub={`${fmt.pct(T.margin_pct_incl_unbilled)} incl. unbilled · ${fmt.pct(T.margin_pct)} invoiced only`} />
         <Kpi label="Forecast (signed/approved SOWs)" value={m(T.revenue_forecast)} sub={`${fmt.pct(T.margin_pct_forecast)} forecast margin`} />
       </div>}
-      <Tabs tabs={finance ? ['P&L', 'Revenue & cost by month', 'Budget vs actual', 'Utilisation', 'Pipeline', 'Receivables'] : ['Revenue & cost by month', 'Pipeline', 'P&L', 'Receivables']} on={tab} set={setTab} />
+      <Tabs tabs={finance ? ['P&L', 'Revenue & cost by month', 'Budget vs actual', 'Utilisation', 'Pipeline', 'Receivables'] : ['Pipeline', 'P&L', 'Receivables']} on={tab} set={setTab} />
       {tab === 'Budget vs actual' && bud && <BudgetTab b={bud} m={m} />}
       {tab === 'Utilisation' && <UtilTab u={util} month={umonth} setMonth={setUmonth} />}
       {tab === 'P&L' && !finance && noAccess('The P&L')}
