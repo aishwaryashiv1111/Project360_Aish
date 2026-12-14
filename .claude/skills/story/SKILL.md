@@ -1,20 +1,25 @@
 ---
 name: story
-description: Implement one backlog story from its GitHub issue, tests first from the acceptance criteria, ending in a pull request. Use when asked to work on a story or issue number.
+description: Deliver one backlog story from its GitHub issue with the agent team (planner, test-writer, reviewer), tests first from the acceptance criteria, ending in a commit ready for a pull request. Use when asked to work on a story or issue number.
 argument-hint: <issue number>
 disable-model-invocation: true
 ---
 
-Implement GitHub issue #$ARGUMENTS as one small, reviewed change.
+Deliver GitHub issue #$ARGUMENTS as one small, reviewed change, using the project's agents.
 
-1. Read the issue with `gh issue view $ARGUMENTS`. Its acceptance criteria are the spec. If they are unclear or
-   contradict the code, stop and ask before writing anything.
-2. Create a branch from an up-to-date `main`: `git switch main && git pull && git switch -c story/$ARGUMENTS-<short-name>`.
-3. Plan first: list the files you will change, using the module table in CLAUDE.md, and say which ones are shared
-   files (models, seed, App.jsx, ui.jsx). Wait for the developer to agree to the plan.
-4. Write the tests first, one or more per acceptance criterion, in `backend/tests/`. Run them and show that they fail.
-5. Implement until the tests pass. Keep database changes additive. Keep mock mode working.
-6. Run the full checks: `cd backend && python -m pytest -q` and `cd frontend && npm run build`. Both must pass.
-7. Commit with a message that starts with the issue number, e.g. `#42 Upload leave sheet from Excel`.
-8. Summarise for the developer: what changed, which acceptance criteria each test covers, anything left open.
-   The developer pushes the branch and opens the pull request with `Closes #$ARGUMENTS` in its description.
+1. **Branch.** `git switch main && git pull && git switch -c story/$ARGUMENTS-<short-name>`.
+2. **Plan — planner agent.** Use the planner subagent on issue #$ARGUMENTS. Show its plan to the developer and
+   wait for agreement. If the planner flags unclear acceptance criteria, stop and ask.
+3. **Formats — excel-analyst agent** (only if the story reads or writes a spreadsheet). Use it on the anonymised
+   sample in `samples/` before writing tests.
+4. **Tests first — test-writer agent.** Use the test-writer subagent with the agreed plan. Confirm the new tests
+   fail for the right reason.
+5. **Implement.** Write the code until the new tests and the full suite pass:
+   `cd backend && python -m pytest -q`, and `cd frontend && npm run build` if the UI changed.
+6. **Review — reviewer agent.** Use the reviewer subagent on the branch. Fix every high and medium finding, then
+   run the checks again.
+7. **Commit.** Message starts with the issue number, e.g. `#42 Upload leave sheet from Excel`, and keeps the
+   `Co-Authored-By: Claude` trailer (it feeds the agentic delivery metrics).
+8. **Hand over.** Summarise: what changed, the test for each acceptance criterion, the reviewer's findings and
+   how they were fixed, anything left open. The developer pushes and opens the pull request with
+   `Closes #$ARGUMENTS`.

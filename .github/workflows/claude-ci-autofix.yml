@@ -1,0 +1,78 @@
+name: Claude CI auto-fix
+# When CI fails on a branch the agent created (claude/*), the agent reads the failing logs and pushes a fix branch.
+# Only for this private repository, where everyone with write access is trusted.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+  issues: write
+  id-token: write
+
+jobs:
+  auto-fix:
+    if: |
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.pull_requests[0] &&
+      startsWith(github.event.workflow_run.head_branch, 'claude/') &&
+      !startsWith(github.event.workflow_run.head_branch, 'claude-auto-fix-ci-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - run: |
+          pip install -q -r backend/requirements.txt -r backend/requirements-dev.txt
+          (cd frontend && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund))
+      - name: Set git identity
+        run: |
+          git config --global user.email "claude[bot]@users.noreply.github.com"
+          git config --global user.name "claude[bot]"
+      - name: Create fix branch
+        id: branch
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          SAFE_BRANCH=$(printf '%s' "$HEAD_BRANCH" | tr -cd 'a-zA-Z0-9/_.-')
+          BRANCH_NAME="claude-auto-fix-ci-${SAFE_BRANCH}-${RUN_ID}"
+          git checkout -b "$BRANCH_NAME"
+          echo "branch_name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+      - name: Collect the failure
+        id: failure
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = await github.rest.actions.getWorkflowRun({ owner: context.repo.owner, repo: context.repo.repo, run_id: ${{ github.event.workflow_run.id }} });
+            const jobs = await github.rest.actions.listJobsForWorkflowRun({ owner: context.repo.owner, repo: context.repo.repo, run_id: ${{ github.event.workflow_run.id }} });
+            const failed = jobs.data.jobs.filter(j => j.conclusion === 'failure');
+            const logs = [];
+            for (const job of failed) {
+              const l = await github.rest.actions.downloadJobLogsForWorkflowRun({ owner: context.repo.owner, repo: context.repo.repo, job_id: job.id });
+              logs.push({ job: job.name, log: String(l.data).slice(-20000) });
+            }
+            return { url: run.data.html_url, jobs: failed.map(j => j.name), logs };
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            /fix-ci
+            Failed CI run: ${{ fromJSON(steps.failure.outputs.result).url }}
+            Failed jobs: ${{ join(fromJSON(steps.failure.outputs.result).jobs, ', ') }}
+            PR number: ${{ github.event.workflow_run.pull_requests[0].number }}
+            Branch to push: ${{ steps.branch.outputs.branch_name }}
+            Base branch: ${{ github.event.workflow_run.head_branch }}
+            Error logs:
+            ${{ toJSON(fromJSON(steps.failure.outputs.result).logs) }}
+          claude_args: "--max-turns 40 --allowedTools 'Edit,Write,Read,Glob,Grep,Bash(git:*),Bash(gh:*),Bash(cd backend && python -m pytest:*),Bash(python -m pytest:*),Bash(cd frontend && npm run build:*),Bash(npm run build:*)'"

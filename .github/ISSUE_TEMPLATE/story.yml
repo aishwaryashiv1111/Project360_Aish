@@ -1,0 +1,38 @@
+name: Story
+description: A backlog story with acceptance criteria. Add the label agent:implement to hand it to the delivery agent.
+labels: ["story"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      placeholder: As a <role>, I want <capability>, so that <outcome>.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: Numbered, each one checkable by a test.
+      placeholder: |
+        1. Given ..., when ..., then ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: release
+    attributes:
+      label: Release
+      options: ["R1 Reconcile from Excel", "R2 SOWs, POs and trackers", "R3 Billing and invoice register", "R4 Auto-sync from Zoho", "R5 Accounting and analytics", "Later"]
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options: ["Must", "Should", "Could"]
+  - type: input
+    id: depends
+    attributes:
+      label: Depends on
+      placeholder: "#12, #15"

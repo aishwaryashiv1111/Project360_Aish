@@ -1,0 +1,56 @@
+name: Claude agent
+# The project's coding agent on GitHub:
+#  - label an issue `agent:implement`  -> Claude plans, writes tests, implements, self-reviews and opens a branch for a PR
+#  - comment `@claude ...` on an issue or PR -> Claude answers or makes the change on that PR
+# Humans still review and approve every pull request (branch protection), and Claude cannot approve or merge.
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+concurrency:
+  group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  claude:
+    if: |
+      (github.event_name == 'issues' && github.event.label.name == 'agent:implement') ||
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - name: Install dependencies so the agent can run tests and builds
+        run: |
+          pip install -q -r backend/requirements.txt -r backend/requirements-dev.txt
+          (cd frontend && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund))
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          label_trigger: "agent:implement"
+          branch_prefix: "claude/"
+          track_progress: true
+          claude_args: |
+            --max-turns 80
+            --allowedTools "Edit,Write,Read,Glob,Grep,Task,Bash(cd backend && python -m pytest:*),Bash(python -m pytest:*),Bash(cd frontend && npm run build:*),Bash(npm run build:*),Bash(git:*),Bash(gh issue view:*),Bash(gh pr view:*)"
+            --append-system-prompt "You are the Project 360 delivery agent. Follow CLAUDE.md. For an issue labelled agent:implement, follow .claude/skills/story/SKILL.md without waiting for agreement: use the planner subagent and post its plan in your progress comment, then the test-writer subagent, implement, run the backend tests and frontend build, then the reviewer subagent, fix its high and medium findings, and commit with the issue number. If the acceptance criteria are unclear, stop and ask in a comment instead of guessing."

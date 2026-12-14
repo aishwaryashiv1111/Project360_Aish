@@ -1,0 +1,33 @@
+name: Agentic delivery metrics
+# Weekly evidence of how the agents contribute: commits, pull requests, tests, review findings, lead time.
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 08:47 IST
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "Start date (YYYY-MM-DD); default 14 Dec 2026"
+        required: false
+jobs:
+  metrics:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: Build the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/agentic_metrics.py --since "${{ inputs.since || '2026-12-14' }}" --github --out agentic-metrics.md
+          cat agentic-metrics.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentic-metrics
+          path: agentic-metrics.md
