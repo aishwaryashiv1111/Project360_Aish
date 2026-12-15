@@ -288,7 +288,7 @@ function JobCodes() {
           { k: 'sow_id', label: 'SOW', type: 'select', num: true, required: true, options: opts(sows, (s) => `${s.number} · ${s.title}`) }, { k: 'team', label: 'Team' },
           { k: 'project_name', label: 'Project (only for generic jobs)', help: 'Empty = any project' },
           { k: 'account_id', label: 'Client (only for generic jobs)', type: 'select', num: true, options: opts(accounts), help: 'Empty = any client' },
-          { k: 'client_code', label: 'Client project code / defect / PBI', placeholder: 'e.g. STLVF-2003', help: 'Shown in the client timesheet pack' },
+          { k: 'client_code', label: 'Client project code / defect / PBI', placeholder: 'e.g. RLS-1101', help: 'Shown in the client timesheet pack' },
           { k: 'budget_group', label: 'Budget group', placeholder: 'e.g. Test Management' }, { k: 'description', label: 'Description' },
           { k: 'comments', label: 'Additional comments' }, { k: 'client_lead', label: 'Client PM / lead' },
           { k: 'bill_rate_day', label: 'Day rate for this work item', type: 'number', help: 'Empty = the person’s forecast rate' },

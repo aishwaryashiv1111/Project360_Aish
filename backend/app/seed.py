@@ -396,16 +396,16 @@ def seed_target_reference(db: Session, demo: bool = True):
 
 
 def seed_client_templates(db: Session):
-    """Demo data behind the client templates: Vodafone's bill-to companies and numbering, SOW tracker fields, and a
-    TRE SOW whose November 2026 timesheet pack reproduces the client's Nov-26 TRE (65 days, 30,120 by timesheet,
-    capped at the 30,012 milestone)."""
+    """Demo data behind the client templates: Vodafone's bill-to companies and numbering, SOW tracker fields, and an
+    invented release-domain SOW whose November 2026 timesheet pack shows a capped month (63 days, 28,800 by timesheet,
+    capped at the 28,500 milestone)."""
     from datetime import timedelta
     from .models import BillToCompany, ForecastLine, Sow, Timesheet, User
     from .services import invoice_service, sow_service
     vf = db.query(Account).filter(Account.name == "Vodafone UK").first()
     if not vf or db.query(BillToCompany).filter(BillToCompany.account_id == vf.id).first():
         return
-    vf.bu_id, vf.short_code = vf.bu_id or "BU022", vf.short_code or "VF"
+    vf.bu_id, vf.short_code = vf.bu_id or "BU901", vf.short_code or "VF"
     vf.invoice_prefix, vf.invoice_number_format = vf.invoice_prefix or "VF", vf.invoice_number_format or "{prefix}{yyyy}{mm}{dd}{seq:2}"
     ltd = BillToCompany(account_id=vf.id, name="Vodafone Ltd", tax_treatment="standard")
     vpc = BillToCompany(account_id=vf.id, name="Vodafone Procurement Company S.a r.l.", tax_treatment="reverse_charge",
@@ -418,8 +418,8 @@ def seed_client_templates(db: Session):
 
     s_vf = db.query(Sow).filter(Sow.title == "API Integration Programme - Phase 2", Sow.parent_sow_id.is_(None)).first()
     if s_vf:
-        s_vf.client_division, s_vf.procurement_route, s_vf.client_ref = "VF-UK", "Fieldglass", "VFSWTQ00064100"
-        s_vf.client_manager, s_vf.client_po_contact, s_vf.spoc_id, s_vf.bill_to_id = "PB", "KP", pmo.id, ltd.id
+        s_vf.client_division, s_vf.procurement_route, s_vf.client_ref = "VF-UK", "Fieldglass", "DEMO-SOW-0001"
+        s_vf.client_manager, s_vf.client_po_contact, s_vf.spoc_id, s_vf.bill_to_id = "XA", "XB", pmo.id, ltd.id
         s_vf.sent_on, s_vf.portal_raised_on, s_vf.portal_reviewed_on = date(2026, 8, 24), date(2026, 8, 26), date(2026, 8, 27)
         s_vf.portal_accepted_on, s_vf.portal_approved_on = date(2026, 8, 31), date(2026, 9, 3)
         po = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s_vf.id).first()
@@ -430,29 +430,29 @@ def seed_client_templates(db: Session):
         return
     tpl = db.query(SowTemplate).filter(SowTemplate.account_id == vf.id).first()
 
-    # ---- TRE domain SOW: T&M by client work item, capped at a monthly milestone
-    tre = sow_service.create_sow(db, p_vf, tpl, "TRE Domain - Release, Deployment and Test Management - FY27 Q3", 90036,
+    # ---- Release domain SOW: T&M by client work item, capped at a monthly milestone
+    rd = sow_service.create_sow(db, p_vf, tpl, "Release Domain - Release, Deployment and Test Services - FY27 Q3", 85500,
                                  date(2026, 10, 1), date(2026, 12, 31), None, "Time & Material", admin)
-    tre.client_division, tre.procurement_route, tre.client_ref = "VF-UK", "Fieldglass", "VFSWTQ00064957"
-    tre.client_manager, tre.client_po_contact, tre.spoc_id, tre.bill_to_id, tre.cap_by_milestone = "AP", "KP", pmo.id, ltd.id, True
-    tre.sent_on, tre.portal_raised_on, tre.portal_reviewed_on = date(2026, 9, 10), date(2026, 9, 11), date(2026, 9, 11)
-    tre.portal_accepted_on, tre.portal_approved_on = date(2026, 9, 15), date(2026, 9, 17)
+    rd.client_division, rd.procurement_route, rd.client_ref = "VF-UK", "Fieldglass", "DEMO-SOW-0002"
+    rd.client_manager, rd.client_po_contact, rd.spoc_id, rd.bill_to_id, rd.cap_by_milestone = "XC", "XB", pmo.id, ltd.id, True
+    rd.sent_on, rd.portal_raised_on, rd.portal_reviewed_on = date(2026, 9, 10), date(2026, 9, 11), date(2026, 9, 11)
+    rd.portal_accepted_on, rd.portal_approved_on = date(2026, 9, 15), date(2026, 9, 17)
     for to in ["In Review", "Approved", "Sent to Client", "Signed"]:
-        sow_service.transition(db, tre, to, admin, "Uploaded to Fieldglass" if to == "Signed" else None, "VFSWTQ00064957" if to == "Signed" else None)
-    tre_po = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == tre.id).first()
-    tre_po.status, tre_po.po_number, tre_po.issued_by, tre_po.amount = "Received", "3006440423", "Vodafone", 90036
-    tre_po.requested_on, tre_po.received_on, tre_po.valid_to, tre_po.next_follow_up = date(2026, 9, 17), date(2026, 9, 24), date(2026, 12, 31), None
+        sow_service.transition(db, rd, to, admin, "Uploaded to Fieldglass" if to == "Signed" else None, "DEMO-SOW-0002" if to == "Signed" else None)
+    rd_po = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == rd.id).first()
+    rd_po.status, rd_po.po_number, rd_po.issued_by, rd_po.amount = "Received", "9900000101", "Vodafone", 85500
+    rd_po.requested_on, rd_po.received_on, rd_po.valid_to, rd_po.next_follow_up = date(2026, 9, 17), date(2026, 9, 24), date(2026, 12, 31), None
     for m, due in [("October 2026", date(2026, 10, 31)), ("November 2026", date(2026, 11, 30)), ("December 2026", date(2026, 12, 31))]:
-        db.add(Milestone(sow_id=tre.id, name=m, amount=30012, due_date=due, status="Planned"))
-    tre.status_notes = [{"on": "2026-09-18", "by": "PMO", "text": "Fieldglass SOW approved; PO requested"}]
-    people = [("SAN3001", "Anil Prakash", "Release Manager", "VF-TRE-REL", "STLVF-2003", "Release and Deployment", "Release Management",
-               "Release Management", "AP", 460, 21),
-              ("SAN3002", "Rhea Pillai", "Deployment Manager", "VF-TRE-DEP", "STLVF-2004", "Release and Deployment", "Deployment Management",
-               "Deployment Management", "RP", 460, 21),
-              ("SAN3003", "Divya Francis", "Test Manager", "VF-TRE-TEST", "STLVF-2025", "Test Management", "Test Management",
-               "Test Management", "DF", 460, 21),
-              ("SAN3004", "Ravi Desai", "Account Delivery Lead", "VF-TRE-ADL", "STLVF-1012", "Release and Deployment", "Account Delivery Lead",
-               "TRE Domain - Supplier Service Lead", "RD", 570, 2)]
+        db.add(Milestone(sow_id=rd.id, name=m, amount=28500, due_date=due, status="Planned"))
+    rd.status_notes = [{"on": "2026-09-18", "by": "PMO", "text": "Fieldglass SOW approved; PO requested"}]
+    people = [("SAN3001", "Anil Prakash", "Release Manager", "DEMO-RD-REL", "RLS-1101", "Release and Deployment", "Release Management",
+               "Release Management", "XC", 450, 20),
+              ("SAN3002", "Rhea Pillai", "Deployment Manager", "DEMO-RD-DEP", "RLS-1102", "Release and Deployment", "Deployment Management",
+               "Deployment Management", "XE", 450, 20),
+              ("SAN3003", "Divya Francis", "Test Manager", "DEMO-RD-TEST", "RLS-1103", "Test Management", "Test Management",
+               "Test Management", "XF", 450, 20),
+              ("SAN3004", "Ravi Desai", "Account Delivery Lead", "DEMO-RD-LEAD", "RLS-1201", "Release and Deployment", "Account Delivery Lead",
+               "Release Domain - Service Lead", "XG", 600, 3)]
     weekdays = [date(2026, 11, 1) + timedelta(days=i) for i in range(30) if (date(2026, 11, 1) + timedelta(days=i)).weekday() < 5]
     for code, name, desig, job, client_code, group, desc, comment, lead, rate, days in people:
         e = db.query(Employee).filter(Employee.emp_code == code).first()
@@ -462,37 +462,37 @@ def seed_client_templates(db: Session):
                          employment_type="Employee")
             db.add(e)
             db.flush()
-        db.add(JobCodeMap(job_code=job, sow_id=tre.id, team="TRE Domain", client_code=client_code, budget_group=group,
+        db.add(JobCodeMap(job_code=job, sow_id=rd.id, team="Release Domain", client_code=client_code, budget_group=group,
                           description=desc, comments=comment, client_lead=lead, bill_rate_day=rate))
-        db.add(ForecastLine(sow_id=tre.id, role=desig, employee_id=e.id, team="TRE Domain", location="Offshore" if code != "SAN3004" else "Onshore",
+        db.add(ForecastLine(sow_id=rd.id, role=desig, employee_id=e.id, team="Release Domain", location="Offshore" if code != "SAN3004" else "Onshore",
                             bill_rate_day=rate, cost_rate_day=e.cost_rate_day, rate_status="Standard",
                             mandays={"2026-10": days, "2026-11": days, "2026-12": days}))
         for d in weekdays[:days]:
             db.add(Timesheet(employee_id=e.id, staff_name=e.name, emp_code=code, work_date=d, hours=8, job_code=job,
-                             project_description=desc, approving_manager=lead, approval_status="Approved", sow_id=tre.id,
-                             team="TRE Domain", source="zoho_people", external_id=f"demo-tre-{code}-{d.isoformat()}"))
+                             project_description=desc, approving_manager=lead, approval_status="Approved", sow_id=rd.id,
+                             team="Release Domain", source="zoho_people", external_id=f"demo-rd-{code}-{d.isoformat()}"))
 
     # E09-S07: the Nov-26 pack went to the client on 2 Dec and is still waiting for confirmation (shows in Exceptions)
     from .models import TimesheetPackConfirmation
-    db.add(TimesheetPackConfirmation(sow_id=tre.id, month="2026-11", version=1, sent_on=date(2026, 12, 2), sent_by_id=pmo.id,
-                                     sent_to="TRE domain lead (client)", status="Sent"))
+    db.add(TimesheetPackConfirmation(sow_id=rd.id, month="2026-11", version=1, sent_on=date(2026, 12, 2), sent_by_id=pmo.id,
+                                     sent_to="Release domain lead (client)", status="Sent"))
 
     # ---- VF-GROUP SOW billed to Vodafone Procurement Company: no UK VAT, VPC invoice numbering
     grp = sow_service.create_sow(db, p_vf, tpl, "TaaS Support - FY27 Q3", 45000, date(2026, 10, 1), date(2026, 12, 31), None, "Milestone", admin)
-    grp.client_division, grp.procurement_route, grp.client_ref = "VF-GROUP", "Ariba", "CPR-520023"
-    grp.client_manager, grp.client_po_contact, grp.spoc_id, grp.bill_to_id = "AP", "DE", pmo.id, vpc.id
+    grp.client_division, grp.procurement_route, grp.client_ref = "VF-GROUP", "Ariba", "DEMO-CPR-0001"
+    grp.client_manager, grp.client_po_contact, grp.spoc_id, grp.bill_to_id = "XC", "XD", pmo.id, vpc.id
     grp.sent_on = date(2026, 9, 14)
     for to in ["In Review", "Approved", "Sent to Client", "Signed"]:
         sow_service.transition(db, grp, to, admin, "Signed in Ariba" if to == "Signed" else None, None)
     gpo = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == grp.id).first()
-    gpo.status, gpo.po_number, gpo.issued_by, gpo.amount = "Received", "5002990001", "Vodafone", 45000
+    gpo.status, gpo.po_number, gpo.issued_by, gpo.amount = "Received", "9900000102", "Vodafone", 45000
     gpo.requested_on, gpo.received_on, gpo.next_follow_up = date(2026, 9, 20), date(2026, 10, 2), None
     gms = Milestone(sow_id=grp.id, name="Q3 support - November 2026", amount=15000, due_date=date(2026, 11, 30), status="Completed",
                     completed_on=date(2026, 11, 30))
     db.add(gms)
     db.flush()
     inv = invoice_service.invoice_milestone(db, gms, fin)
-    invoice_service.transition(db, inv, "Submitted", fin, portal_ref="ARIBA-INV-VPC-202611")  # Ariba route needs the reference (#31)
+    invoice_service.transition(db, inv, "Submitted", fin, portal_ref="ARIBA-INV-DEMO-202611")  # Ariba route needs the reference (#31)
     inv.issue_date = date(2026, 12, 1)
     db.flush()
 

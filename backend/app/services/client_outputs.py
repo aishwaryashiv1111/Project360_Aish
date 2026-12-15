@@ -2,7 +2,7 @@
 
 * Invoice register  (Invoice_tracker_360.xlsx)  - one row per issued invoice
 * SOW tracker       (SOW_Tracker_360.xlsx)      - one row per SOW, with the manual commercial columns
-* Timesheet pack    (Vodafone_Sandhata_TRE_*.xlsx) - Budget Summary / Summary / Detailed timesheet for one SOW-month
+* Timesheet pack    (client layout, one per SOW-month) - Budget Summary / Summary / Detailed timesheet for one SOW-month
 
 The row builders return plain dicts (also pushed to Zoho Analytics); the xlsx writers reproduce the templates'
 column order, headers and formulas.
@@ -179,7 +179,7 @@ def _sent_from_history(s: Sow) -> date | None:
     return None
 
 
-# ================================================================ timesheet pack (client TRE)
+# ================================================================ client timesheet pack
 def _rate_for(db: Session, sow: Sow, emp_id: int | None, item: JobCodeMap | None) -> float:
     if item and item.bill_rate_day:
         return item.bill_rate_day
@@ -403,7 +403,7 @@ PACK_SUMMARY_KEYS = ["Supplier", "Budget Group", "Project Code", "Description", 
 
 
 def timesheet_pack_xlsx(pack: dict) -> bytes:
-    """Same three sheets and formulas as the client's TRE workbook; Invoice Value = MIN(timesheet value, milestone)."""
+    """Same three sheets and formulas as the client's timesheet workbook; Invoice Value = MIN(timesheet value, milestone)."""
     wb = _book()
     bs = wb.active
     bs.title = "Budget Summary"

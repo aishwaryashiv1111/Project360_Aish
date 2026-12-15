@@ -8,13 +8,13 @@ those manual columns and produces each workbook in the same layout. The same dat
 |---|---|---|
 | Invoice register (`Invoice_tracker_360.xlsx`) | Invoicing → **Invoice register** | `GET /api/exports/invoice-register.xlsx?date_from&date_to&entity&drafts` |
 | SOW tracker (`SOW_Tracker_360.xlsx`) | SOWs → **Download SOW tracker** | `GET /api/exports/sow-tracker.xlsx?account_id` |
-| Client timesheet pack (`Vodafone_Sandhata_TRE - Nov26.xlsx`) | SOW → Client SOW tracker → **Download pack** | `GET /api/exports/timesheet-pack.xlsx?sow_id&month=YYYY-MM` |
+| Client timesheet pack (client layout, one SOW-month) | SOW → Client SOW tracker → **Download pack** | `GET /api/exports/timesheet-pack.xlsx?sow_id&month=YYYY-MM` |
 
 ## 1. Invoice register
 
 | Column | Source in Project 360 |
 |---|---|
-| BU ID | Account → Billing settings → Finance BU ID (e.g. BU022) |
+| BU ID | Account → Billing settings → Finance BU ID (e.g. BU901) |
 | Invoice Number | Client numbering on the account or bill-to company, e.g. `{prefix}{yyyy}{mm}{dd}{seq:2}` → VF2026113001; sent to Books / Xero as the invoice number. Empty format = Books / Xero numbering |
 | Company Name | Bill-to company on the SOW (e.g. Vodafone Ltd, Vodafone Procurement Company S.a r.l.), else the account name |
 | Invoice Date | Issue date (set when submitted) |
@@ -61,7 +61,7 @@ New SOWs are Signed when the row has a PO, an FF approval date or status Closed;
 (requested on the FF approval or sent date), as on signature. Imported SOWs whose end date has passed while the project is still active
 raise the `sow_expired` exception on the Controls page: raise an extension or close the project. The export shows the newest received PO per issuer.
 
-## 3. Client timesheet pack (Vodafone TRE)
+## 3. Client timesheet pack
 
 Built from approved Zoho People timesheets for one SOW and month. Each Zoho People job code is mapped (Timesheets &
 recon → Job code mapping) to a client work item.
@@ -70,7 +70,7 @@ recon → Job code mapping) to a client work item.
 |---|---|
 | Supplier | Sandhata |
 | Name | Employee |
-| Project Code / Defect ID / PBI | Work item client code, e.g. STLVF-2003 |
+| Project Code / Defect ID / PBI | Work item client code, e.g. RLS-1101 |
 | Budget Group / Description / Additional Comments | Work item |
 | Effort in Days | Approved hours ÷ hours per day (8) |
 | Rate | Work item day rate, else the person's forecast rate |
@@ -83,7 +83,7 @@ Sheets and formulas match the template: **Detailed timesheet** (with totals and 
 `Invoice Value = MIN(timesheet value, milestone value)`).
 
 **Capped T&M billing.** When "Cap each month's T&M invoice at that month's milestone" is set on the SOW, the month-end
-invoice is the lower of the timesheet value and that month's milestone (Nov-26: 65 days = £30,120, invoiced £30,012),
+invoice is the lower of the timesheet value and that month's milestone (demo Nov-26: 63 days = £28,800, invoiced £28,500),
 the milestone is marked invoiced, and the timesheet lines are kept on the invoice as the breakdown.
 
 **Client confirmation (E09-S07).** On the SOW, under the pack download, mark each month's pack *Sent to client* (date,

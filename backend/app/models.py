@@ -95,7 +95,7 @@ class Account(Model):
     books_customer_id: Mapped[str | None] = mapped_column(String(60))
     xero_contact_id: Mapped[str | None] = mapped_column(String(60))
     # Finance fields kept in Project 360 (not in Zoho CRM): used by the invoice register and client trackers
-    bu_id: Mapped[str | None] = mapped_column(String(20))  # finance business unit, e.g. BU022 (Vodafone)
+    bu_id: Mapped[str | None] = mapped_column(String(20))  # finance business unit, e.g. BU901 (Vodafone)
     short_code: Mapped[str | None] = mapped_column(String(20))  # client short name in trackers, e.g. VF
     invoice_prefix: Mapped[str | None] = mapped_column(String(20))  # e.g. VF, AVIVA, RBS
     invoice_number_format: Mapped[str | None] = mapped_column(String(60))  # e.g. {prefix}{yyyy}{mm}{dd}{seq:2}
@@ -338,8 +338,8 @@ class JobCodeMap(Model):
     job_code: Mapped[str] = mapped_column(String(80))
     sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
     team: Mapped[str | None] = mapped_column(String(100))
-    # client work item, as the client's timesheet pack (e.g. Vodafone TRE) shows it
-    client_code: Mapped[str | None] = mapped_column(String(60))  # Project code / defect id / PBI, e.g. STLVF-2003
+    # client work item, as the client's timesheet pack (e.g. the Release Domain demo SOW) shows it
+    client_code: Mapped[str | None] = mapped_column(String(60))  # Project code / defect id / PBI, e.g. RLS-1101
     budget_group: Mapped[str | None] = mapped_column(String(100))  # e.g. Test Management
     description: Mapped[str | None] = mapped_column(String(200))
     comments: Mapped[str | None] = mapped_column(String(200))

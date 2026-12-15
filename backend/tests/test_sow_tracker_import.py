@@ -220,14 +220,14 @@ def test_round_trip_export_edit_import_export(c):
     headers, rows = _sheet_rows(x.content)
     col = {h: i for i, h in enumerate(headers)}
     ref = col["Sandhata\nRef"]
-    tre = next(r for r in rows if r[ref] == "SOW-VODA-2026-0004")
+    rd = next(r for r in rows if r[ref] == "SOW-VODA-2026-0004")
     original = sow_by_number(c, pmo, "SOW-VODA-2026-0004")
-    tre[col["Vodafone Manager"]] = "RT"
-    tre[col["VF PO\nSPOC"]] = "RS"
-    tre[col["FF number / RICOH Ref / \nBid ID"]] = "FG-RT-1\nFG-RT-2"
-    tre[col["Sent to Vodafone"]] = datetime(2026, 9, 10)
-    tre[col["Status Update"]] = (tre[col["Status Update"]] or "") + "\n07th Dec - Round trip note"
-    tre[col["Sandhata SPOC"]] = "Meera Iyer"
+    rd[col["Vodafone Manager"]] = "RT"
+    rd[col["VF PO\nSPOC"]] = "RS"
+    rd[col["FF number / RICOH Ref / \nBid ID"]] = "FG-RT-1\nFG-RT-2"
+    rd[col["Sent to Vodafone"]] = datetime(2026, 9, 10)
+    rd[col["Status Update"]] = (rd[col["Status Update"]] or "") + "\n07th Dec - Round trip note"
+    rd[col["Sandhata SPOC"]] = "Meera Iyer"
     new = next(r for r in rows if r[ref] == "TST-IMP-002")
     new[col["SOW Description"]] = "Imported test SOW two - renamed"  # signed: reported, not changed
     # write the edited sheet back and upload it

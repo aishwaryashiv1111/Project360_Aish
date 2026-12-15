@@ -1,4 +1,4 @@
-// Client and finance outputs: SOW tracker fields, client timesheet pack (e.g. Vodafone TRE), invoice register, bill-to companies.
+// Client and finance outputs: SOW tracker fields, client timesheet pack, invoice register, bill-to companies.
 import { useState } from 'react'
 import { api, fmt, lastMonth } from '../api'
 import { Badge, FormModal, Modal, Table, opts, useAction, useApp, useLoad } from './ui'
@@ -48,7 +48,7 @@ export function SowTrackerCard({ s, reload }) {
         <button className="sm primary" onClick={() => api.download(`/exports/timesheet-pack.xlsx?sow_id=${s.id}&month=${month}`, `${s.number}_timesheet_pack_${month}.xlsx`)}>
           Download pack (.xlsx)
         </button>
-        <span className="muted small">Budget Summary, Summary and Detailed timesheet, as the client's TRE workbook</span>
+        <span className="muted small">Budget Summary, Summary and Detailed timesheet, as the client's timesheet workbook</span>
       </div>
       <PackConfirmations s={s} month={month} />
       {edit && <FormModal title="Client SOW tracker fields" wide onClose={() => setEdit(false)} initial={s}
