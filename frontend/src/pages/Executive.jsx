@@ -160,7 +160,7 @@ function RevenueMargin({ year }) {
           { h: 'Project', r: (x) => <><Link to={`/projects/${x.project_id}`}>{x.project_code}</Link><div className="small muted">{x.project}</div></> },
           { h: 'Account', k: 'account' }, { h: 'Service line', k: 'service_line' }, { h: 'Revenue', n: 1, r: (x) => m(x.revenue) }, { h: 'Unbilled', n: 1, r: (x) => m(x.unbilled) },
           { h: 'Cost', n: 1, r: (x) => m(x.cost) }, { h: 'Margin', n: 1, r: (x) => m(x.margin_incl_unbilled) }, { h: 'Margin %', n: 1, r: (x) => fmt.pct(x.margin_pct_incl_unbilled) },
-          { h: 'Forecast margin %', n: 1, r: (x) => fmt.pct(x.margin_pct_forecast) }]} />
+          { h: 'Forecast margin %', n: 1, r: (x) => (x.cost_not_set ? <span className="badge amber">cost not set</span> : fmt.pct(x.margin_pct_forecast)) }]} />
           : <Table rows={sorted} cols={[{ h: label, k: view }, { h: 'Revenue', n: 1, r: (r) => m(r.revenue) }, { h: 'Unbilled', n: 1, r: (r) => m(r.unbilled) },
             { h: 'Share', n: 1, r: (r) => fmt.pct(((r.revenue + r.unbilled) / ((T.revenue + T.unbilled) || 1)) * 100) },
             { h: 'Delivery cost', n: 1, r: (r) => m(r.cost) }, { h: 'Margin', n: 1, r: (r) => m(r.margin_incl_unbilled) },
@@ -181,6 +181,8 @@ function Forecast() {
   const t = f.totals
   return (
     <>
+      {f.cost_not_set > 0 && <div className="alert">{f.cost_not_set} forecast line{f.cost_not_set > 1 ? 's have' : ' has'} no day cost (cost not set on the rate card).
+        Their delivery cost counts as 0, so EBITDA below is too high until Finance adds the costs.</div>}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <Kpi label="Run-rate revenue (annualised)" value={m(f.run_rate.revenue_annualised)} sub={`${m(f.run_rate.revenue_month)} a month, last 3 closed months`} />
         <Kpi label="Run-rate EBITDA (annualised)" value={m(f.run_rate.ebitda_annualised)} sub={fmt.pct(f.run_rate.ebitda_pct)} warn={f.run_rate.ebitda_annualised < 0} />

@@ -42,7 +42,7 @@ export default function Reports() {
         <Kpi label="Revenue invoiced" value={m(T.revenue)} sub={`+ ${m(T.unbilled)} reconciled, unbilled`} />
         <Kpi label="Delivery cost" value={m(T.cost)} sub="from Zoho People timesheets" />
         <Kpi label="Gross margin" value={m(T.margin_incl_unbilled)} sub={`${fmt.pct(T.margin_pct_incl_unbilled)} incl. unbilled · ${fmt.pct(T.margin_pct)} invoiced only`} />
-        <Kpi label="Forecast (signed/approved SOWs)" value={m(T.revenue_forecast)} sub={`${fmt.pct(T.margin_pct_forecast)} forecast margin`} />
+        <Kpi label="Forecast (signed/approved SOWs)" value={m(T.revenue_forecast)} sub={T.cost_not_set ? `forecast margin — (cost not set on ${T.cost_not_set} forecast lines)` : `${fmt.pct(T.margin_pct_forecast)} forecast margin`} />
       </div>}
       <Tabs tabs={finance ? ['P&L', 'Revenue & cost by month', 'Budget vs actual', 'Utilisation', 'Pipeline', 'Receivables'] : ['Pipeline', 'P&L', 'Receivables']} on={tab} set={setTab} />
       {tab === 'Budget vs actual' && bud && <BudgetTab b={bud} m={m} />}
@@ -57,10 +57,10 @@ export default function Reports() {
             { h: 'Account', k: 'account' }, { h: 'Entity', k: 'entity' }, { h: 'Status', r: (p) => <Badge s={p.status} /> },
             { h: 'Contract', n: 1, r: (p) => m(p.contract_value) }, { h: 'Revenue', n: 1, r: (p) => m(p.revenue) }, { h: 'Unbilled', n: 1, r: (p) => m(p.unbilled) },
             { h: 'Cost', n: 1, r: (p) => m(p.cost) }, { h: 'Margin', n: 1, r: (p) => m(p.margin_incl_unbilled) }, { h: 'Margin %', n: 1, r: (p) => fmt.pct(p.margin_pct_incl_unbilled) },
-            { h: 'Fcst rev.', n: 1, r: (p) => m(p.revenue_forecast) }, { h: 'Fcst margin %', n: 1, r: (p) => fmt.pct(p.margin_pct_forecast) }, { h: 'Receivable', n: 1, r: (p) => m(p.receivable) }]}
+            { h: 'Fcst rev.', n: 1, r: (p) => m(p.revenue_forecast) }, { h: 'Fcst margin %', n: 1, r: (p) => (p.cost_not_set ? <span className="badge amber">cost not set</span> : fmt.pct(p.margin_pct_forecast)) }, { h: 'Receivable', n: 1, r: (p) => m(p.receivable) }]}
             foot={<tr className="total"><td colSpan={4}>Total</td><td className="n">{m(T.contract_value)}</td><td className="n">{m(T.revenue)}</td><td className="n">{m(T.unbilled)}</td>
               <td className="n">{m(T.cost)}</td><td className="n">{m(T.margin_incl_unbilled)}</td><td className="n">{fmt.pct(T.margin_pct_incl_unbilled)}</td>
-              <td className="n">{m(T.revenue_forecast)}</td><td className="n">{fmt.pct(T.margin_pct_forecast)}</td><td className="n">{m(T.receivable)}</td></tr>} />
+              <td className="n">{m(T.revenue_forecast)}</td><td className="n">{T.cost_not_set ? <span className="badge amber">cost not set</span> : fmt.pct(T.margin_pct_forecast)}</td><td className="n">{m(T.receivable)}</td></tr>} />
             : <Table rows={{ account: pnl.by_account, entity: pnl.by_entity, service_line: pnl.by_service_line }[view]} cols={[{ h: { account: 'Account', entity: 'Entity', service_line: 'Service line' }[view], k: view },
               { h: 'Revenue', n: 1, r: (r) => m(r.revenue) }, { h: 'Unbilled', n: 1, r: (r) => m(r.unbilled) }, { h: 'Cost', n: 1, r: (r) => m(r.cost) },
               { h: 'Margin', n: 1, r: (r) => m(r.margin_incl_unbilled) }, { h: 'Margin % (invoiced)', n: 1, r: (r) => fmt.pct(r.margin_pct) },
@@ -89,7 +89,7 @@ export default function Reports() {
           </div>
           <div className="card flush"><Table rows={monthly.rows} cols={[{ h: 'Month', r: (r) => fmt.month(r.month) }, { h: 'Invoiced', n: 1, r: (r) => m(r.revenue_actual) },
             { h: 'Unbilled', n: 1, r: (r) => m(r.revenue_unbilled) }, { h: 'Cost', n: 1, r: (r) => m(r.cost_actual) }, { h: 'Gross margin', n: 1, r: (r) => m(r.gross_margin) },
-            { h: 'Forecast revenue', n: 1, r: (r) => m(r.revenue_forecast) }, { h: 'Forecast cost', n: 1, r: (r) => m(r.cost_forecast) }]} /></div>
+            { h: 'Forecast revenue', n: 1, r: (r) => m(r.revenue_forecast) }, { h: 'Forecast cost', n: 1, r: (r) => <>{m(r.cost_forecast)}{r.cost_not_set > 0 && <> <span className="badge amber">cost not set</span></>}</> }]} /></div>
         </>
       )}
       {tab === 'Pipeline' && pipe && (
