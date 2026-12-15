@@ -30,16 +30,16 @@ def line(emp, name, job, mgr, desc, status, days: dict):
 def sample_rows(pending_sow_days=True):
     d = DAYS
     rows = [
-        line("SAN3001", "Anil Prakash", "VF-TRE-REL", "AP", "Release Management", "Approved",
+        line("SAN3001", "Anil Prakash", "DEMO-RD-REL", "AP", "Release Management", "Approved",
              {d[0]: "1", d[1]: 1, d[2]: "1", d[3]: "0.5"}),
-        line("SAN3001", "Anil Prakash", "VF-TRE-REL", "AP", "Release Management", "Pending",
+        line("SAN3001", "Anil Prakash", "DEMO-RD-REL", "AP", "Release Management", "Pending",
              {d[4]: "1", d[5]: 1} if pending_sow_days else {d[4]: "1"}),
-        line("SAN3003", "Divya Francis", "VF-TRE-TEST", "DF", "Test Management", "Approved",
+        line("SAN3003", "Divya Francis", "DEMO-RD-TEST", "DF", "Test Management", "Approved",
              {d[0]: 1, d[1]: "0.75", d[2]: "0"}),
-        line("SAN3003", "Divya Francis", "VF-TRE-TEST", "DF", "Test Management", "Not Submitted", {d[3]: "1"}),
+        line("SAN3003", "Divya Francis", "DEMO-RD-TEST", "DF", "Test Management", "Not Submitted", {d[3]: "1"}),
         line("SAN1003", "Rahul Verma", "ZZ-DEMO-UNMAPPED", "KR", "Demo support", "Approved", {d[0]: "1", d[1]: 1.0}),
         [None] * (len(HEAD) + len(DAYS) + 1),  # blank row
-        line("SAN3004", "Ravi Desai", "VF-TRE-ADL", "RD", "Account Delivery Lead", "Approved", {}),  # nothing logged
+        line("SAN3004", "Ravi Desai", "DEMO-RD-LEAD", "RD", "Account Delivery Lead", "Approved", {}),  # nothing logged
     ]
     totals = ["Grand Total:", None, "", "", "", "", "", "", "", ""]
     for i in range(len(DAYS) + 1):
@@ -156,7 +156,7 @@ def test_line_details_and_mapping(c, uploaded):
     assert anil["client_name"] == "Demo Client"
     assert anil["job_description"] == "Release Management"
     assert anil["approving_manager"] == "AP"
-    assert anil["sow_number"]  # VF-TRE-REL is in the demo job-code map
+    assert anil["sow_number"]  # DEMO-RD-REL is in the demo job-code map
     rahul = next(t for t in lines if t["emp_code"] == "SAN1003")
     assert rahul["sow_number"] is None
 
@@ -241,7 +241,7 @@ def test_signed_off_month_is_refused_and_nothing_changes(c):
     h = login(c, "pmohead")
     sep = weekdays(date(2026, 9, 1), date(2026, 9, 30))
     before = c.get("/api/timesheets?month=2026-09", headers=h).json()
-    r = post(c, h, timelog(sep, [("SAN3001", "Anil Prakash", "VF-TRE-REL", "Approved", {sep[0]: 1})]))
+    r = post(c, h, timelog(sep, [("SAN3001", "Anil Prakash", "DEMO-RD-REL", "Approved", {sep[0]: 1})]))
     assert r.status_code == 409, r.text
     assert "September 2026" in r.json()["detail"] and "Vodafone" in r.json()["detail"] and "reopen" in r.json()["detail"]
     assert c.get("/api/timesheets?month=2026-09", headers=h).json() == before
@@ -264,12 +264,12 @@ def test_replace_only_between_first_and_last_day(c):
 def test_replace_only_the_people_in_the_file(c):
     h = login(c, "pmohead")
     mar = weekdays(date(2027, 3, 1), date(2027, 3, 31))
-    both = [("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "Approved", {mar[0]: 1}),
+    both = [("SAN3002", "Rhea Pillai", "DEMO-RD-DEP", "Approved", {mar[0]: 1}),
             ("SAN3004", "Ravi Desai", "NB-IPM-001", "Approved", {mar[0]: 1, mar[1]: 1})]
     r = post(c, h, timelog(mar, both))
     assert r.status_code == 200, r.text
     assert set(r.json()["accounts"]) == {"Vodafone UK", "Northbridge Bank"}
-    r = post(c, h, timelog(mar, [("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "Approved", {mar[2]: 1})]))  # one client only
+    r = post(c, h, timelog(mar, [("SAN3002", "Rhea Pillai", "DEMO-RD-DEP", "Approved", {mar[2]: 1})]))  # one client only
     assert r.status_code == 200 and r.json()["accounts"] == ["Vodafone UK"]
     got = {(t["emp_code"], t["work_date"]) for t in lines_between(c, h, "2027-03", {"SAN3002", "SAN3004"})}
     assert got == {("SAN3002", mar[2].isoformat()), ("SAN3004", mar[0].isoformat()), ("SAN3004", mar[1].isoformat())}
@@ -288,7 +288,7 @@ def test_hours_ctr_with_status_column_stays_hours(c):
 def test_day_values_that_look_like_hours_are_refused(c):
     h = login(c, "pmohead")
     apr = weekdays(date(2027, 4, 1), date(2027, 4, 30))
-    r = post(c, h, timelog(apr, [("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "Approved", {apr[0]: 1, apr[1]: 8})]))
+    r = post(c, h, timelog(apr, [("SAN3002", "Rhea Pillai", "DEMO-RD-DEP", "Approved", {apr[0]: 1, apr[1]: 8})]))
     assert r.status_code == 422
     assert "hours, not days" in r.json()["detail"]
     assert not lines_between(c, h, "2027-04", {"SAN3002"})
@@ -297,8 +297,8 @@ def test_day_values_that_look_like_hours_are_refused(c):
 def test_no_status_skipped_and_name_without_id_kept(c):
     h = login(c, "pmohead")
     may = weekdays(date(2027, 5, 1), date(2027, 5, 31))
-    r = post(c, h, timelog(may, [("", "Rhea Pillai", "VF-TRE-DEP", "Approved", {may[0]: 1}),
-                                 ("SAN3002", "Rhea Pillai", "VF-TRE-DEP", "", {may[1]: 1})]))
+    r = post(c, h, timelog(may, [("", "Rhea Pillai", "DEMO-RD-DEP", "Approved", {may[0]: 1}),
+                                 ("SAN3002", "Rhea Pillai", "DEMO-RD-DEP", "", {may[1]: 1})]))
     assert r.status_code == 200, r.text
     assert [s["row"] for s in r.json()["skipped"]] == [3] and "no Status" in r.json()["skipped"][0]["reason"]
     got = lines_between(c, h, "2027-05", {"SAN3002"})

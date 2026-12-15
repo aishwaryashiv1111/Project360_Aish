@@ -6,7 +6,7 @@ import { CallButton, WhatsAppButton } from '../components/Comms'
 import { BillToCompanies } from '../components/ClientOutputs'
 
 const FINANCE_FIELDS = [
-  { k: 'bu_id', label: 'Finance BU ID', placeholder: 'e.g. BU022' }, { k: 'short_code', label: 'Short code', placeholder: 'e.g. VF' },
+  { k: 'bu_id', label: 'Finance BU ID', placeholder: 'e.g. BU901' }, { k: 'short_code', label: 'Short code', placeholder: 'e.g. VF' },
   { k: 'invoice_prefix', label: 'Invoice prefix', placeholder: 'e.g. VF' },
   { k: 'invoice_number_format', label: 'Invoice number format', placeholder: '{prefix}{yyyy}{mm}{dd}{seq:2}',
     help: 'Tokens: {prefix} {yyyy} {yy} {mm} {dd} (service period end) {seq:2} {run:5}. Empty = Books / Xero numbering' },

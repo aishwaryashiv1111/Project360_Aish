@@ -37,14 +37,14 @@ def test_invoice_number_formats():
 
 def test_tre_pack_matches_the_nov26_template(c):
     pmo = login(c, "sowlead")
-    tre = _sow(c, pmo, "TRE Domain")
+    tre = _sow(c, pmo, "Release Domain")
     pack = c.get(f"/api/sows/{tre['id']}/timesheet-pack?month=2026-11", headers=pmo).json()
-    assert pack["total_days"] == 65 and pack["timesheet_value"] == 30120
-    assert pack["milestone_value"] == 30012 and pack["invoice_value"] == 30012 and pack["capped"] is True
+    assert pack["total_days"] == 63 and pack["timesheet_value"] == 28800
+    assert pack["milestone_value"] == 28500 and pack["invoice_value"] == 28500 and pack["capped"] is True
     codes = {r["Project Code"]: (r["Effort in Days"], r["Rate"], r["Budget Group"]) for r in pack["summary"]}
-    assert codes == {"STLVF-2003": (21, 460, "Release and Deployment"), "STLVF-2004": (21, 460, "Release and Deployment"),
-                     "STLVF-2025": (21, 460, "Test Management"), "STLVF-1012": (2, 570, "Release and Deployment")}
-    assert {r["PO"] for r in pack["detail"]} == {"3006440423"}
+    assert codes == {"RLS-1101": (20, 450, "Release and Deployment"), "RLS-1102": (20, 450, "Release and Deployment"),
+                     "RLS-1103": (20, 450, "Test Management"), "RLS-1201": (3, 600, "Release and Deployment")}
+    assert {r["PO"] for r in pack["detail"]} == {"9900000101"}
 
     r = c.get(f"/api/exports/timesheet-pack.xlsx?sow_id={tre['id']}&month=2026-11", headers=pmo)
     assert r.status_code == 200
@@ -54,7 +54,7 @@ def test_tre_pack_matches_the_nov26_template(c):
     assert [x.value for x in dt[1]] == ["Supplier", "Name ", "Project Code / Defect ID / PBI ", "Budget Group",
                                         "Project /Defect /PBI Description", "Additional Comments ", "Effort in Days", "Rate", "Value",
                                         "Project Manager / Lead", "WBS", "CC", "AUC", "Status", "PO"]
-    assert dt["I2"].value == "=G2*H2" and dt["F7"].value == "Milestone payable" and dt["I7"].value == 30012
+    assert dt["I2"].value == "=G2*H2" and dt["F7"].value == "Milestone payable" and dt["I7"].value == 28500
     sm = wb["Summary"]
     assert [x.value for x in sm[1]][:8] == ["Supplier", "Budget Group", "Project Code / Defect ID / PBI ",
                                             "Project /Defect /PBI Description", "Additional Comments ", "Effort in Days", "Rate", "Value"]
@@ -68,7 +68,7 @@ def test_tre_pack_matches_the_nov26_template(c):
 
 def test_capped_monthly_invoice_and_client_number(c):
     pmo, fin = login(c, "sowlead"), login(c, "finance")
-    tre = _sow(c, pmo, "TRE Domain")
+    tre = _sow(c, pmo, "Release Domain")
     acc_id = tre["account_id"]
     recs = [r for r in c.get("/api/reconciliations", headers=pmo).json() if r["account_id"] == acc_id and r["month"] == "2026-11"]
     rec = recs[0] if recs else None
@@ -80,9 +80,9 @@ def test_capped_monthly_invoice_and_client_number(c):
     r = c.post("/api/invoices/monthly", json={"sow_id": tre["id"], "month": "2026-11"}, headers=fin)
     assert r.status_code == 200, r.text
     inv = r.json()
-    assert inv["subtotal"] == 30012 and inv["tax"] == 6002.4 and inv["bill_to_name"] == "Vodafone Ltd"
+    assert inv["subtotal"] == 28500 and inv["tax"] == 5700 and inv["bill_to_name"] == "Vodafone Ltd"
     assert inv["lines"][0]["breakdown"] and inv["period_from"] == "2026-11-01" and inv["period_to"] == "2026-11-30"
-    assert inv["client_reference"] == "3006440423"
+    assert inv["client_reference"] == "9900000101"
     # the same month cannot be billed twice through the milestone
     assert c.post("/api/invoices/monthly", json={"sow_id": tre["id"], "month": "2026-11"}, headers=fin).status_code == 400
     # TRE's procurement route is Fieldglass: milestone and GRN come before the invoice is submitted (#31)
@@ -97,10 +97,10 @@ def test_invoice_register_layout_and_vat_by_bill_to(c):
     fin = login(c, "finance")
     rows = c.get("/api/reports/invoice-register", headers=fin).json()
     vpc = next(r for r in rows if r["Company Name"].startswith("Vodafone Procurement"))
-    assert vpc["Invoice Number"] == "VPC2026113001" and vpc["VAT"] == 0 and vpc["BU ID"] == "BU022"
-    assert vpc["Inv From"] == "2026-11-01" and vpc["Inv To"] == "2026-11-30" and vpc["PO Number"] == "5002990001"
+    assert vpc["Invoice Number"] == "VPC2026113001" and vpc["VAT"] == 0 and vpc["BU ID"] == "BU901"
+    assert vpc["Inv From"] == "2026-11-01" and vpc["Inv To"] == "2026-11-30" and vpc["PO Number"] == "9900000102"
     vf = next(r for r in rows if r["Invoice Number"] == "VF2026113001")
-    assert vf["Net Invoice Amount"] == 30012 and vf["VAT"] == 6002.4 and vf["Days/Hrs"] == 65
+    assert vf["Net Invoice Amount"] == 28500 and vf["VAT"] == 5700 and vf["Days/Hrs"] == 63
     r = c.get("/api/exports/invoice-register.xlsx", headers=fin)
     ws = load_workbook(io.BytesIO(r.content)).active
     assert [x.value for x in ws[1]][:15] == ["BU ID", "Invoice Number", "Company Name", "Invoice Date", "Inv From", "Inv To", "Rate",
@@ -112,13 +112,13 @@ def test_invoice_register_layout_and_vat_by_bill_to(c):
 
 def test_sow_tracker_columns_and_derived_values(c):
     pmo = login(c, "sowlead")
-    tre = _sow(c, pmo, "TRE Domain")
+    tre = _sow(c, pmo, "Release Domain")
     rows = c.get(f"/api/reports/sow-tracker?account_id={tre['account_id']}", headers=pmo).json()
     row = next(r for r in rows if r["sow_id"] == tre["id"])
     assert row["SOW"] == "VF-UK" and row["FY"] == "FY 26/27" and row["Type"] == "T&M"
-    assert row["Client PO"] == "3006440423" and row["Intermediary PO"] == "N/A" and row["SOW status"] == "Closed"
-    assert row["Portal Approval"] == "2026-09-17" and "Received PO 3006440423" in row["Status Update"]
-    grp = next(r for r in rows if r["Client Ref"] == "CPR-520023")
+    assert row["Client PO"] == "9900000101" and row["Intermediary PO"] == "N/A" and row["SOW status"] == "Closed"
+    assert row["Portal Approval"] == "2026-09-17" and "Received PO 9900000101" in row["Status Update"]
+    grp = next(r for r in rows if r["Client Ref"] == "DEMO-CPR-0001")
     assert grp["Portal Raised"] == "N/A" and grp["Type"] == "Fixed" and grp["SOW"] == "VF-GROUP"
     # manual columns stay editable on a signed SOW
     r = c.put(f"/api/sows/{tre['id']}/tracker", json={"client_manager": "JF", "tracker_status": "Open"}, headers=pmo)

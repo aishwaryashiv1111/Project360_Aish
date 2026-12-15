@@ -2,7 +2,7 @@
 
 * Invoice register  (Invoice_tracker_360.xlsx)  - one row per issued invoice
 * SOW tracker       (SOW_Tracker_360.xlsx)      - one row per SOW, with the manual commercial columns
-* Timesheet pack    (Vodafone_Sandhata_TRE_*.xlsx) - Budget Summary / Summary / Detailed timesheet for one SOW-month
+* Timesheet pack    (client layout, one per SOW-month) - Budget Summary / Summary / Detailed timesheet for one SOW-month
 
 The row builders return plain dicts (also pushed to Zoho Analytics); the xlsx writers reproduce the templates'
 column order, headers and formulas.

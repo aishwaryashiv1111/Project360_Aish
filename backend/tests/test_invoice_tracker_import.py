@@ -14,7 +14,7 @@ from app.main import app
 HEADERS = ["BU ID", "Invoice Number", "Company Name", "Invoice Date", "Inv From", "Inv To", "Rate", "Days/Hrs",
            "Net Invoice Amount", "VAT", "Gross Invoice Amount", "Paid Amount", "Paid Date", "Comments", "PO Number"]
 DEMO_PO = "ARIBA-PO-4500981234"  # the demo Vodafone UK PO in seed.py
-TRE_PO = "3006440423"  # the demo TRE SOW's PO
+TRE_PO = "9900000101"  # the demo TRE SOW's PO
 
 
 def row(bu, number, company, net, vat, gross=None, paid=None, paid_on=None, rate=None, days=None, comment=None, po=None,
@@ -26,16 +26,16 @@ def row(bu, number, company, net, vat, gross=None, paid=None, paid_on=None, rate
 
 # Row 2 is the first data row (the header is row 1).
 ROWS = [
-    row("BU022", "TSTH0001", "Vodafone Ltd", 5000, 1000, None, 6000, date(2026, 6, 30), 500, 10, "TST SOW 1", DEMO_PO),  # gross: formula
-    row("BU022", "TSTH0002", "Vodafone Procurement Company S.a r.l.", 1234.56, 0, 1234.56, 234.56, date(2026, 6, 15),
+    row("BU901", "TSTH0001", "Vodafone Ltd", 5000, 1000, None, 6000, date(2026, 6, 30), 500, 10, "TST SOW 1", DEMO_PO),  # gross: formula
+    row("BU901", "TSTH0002", "Vodafone Procurement Company S.a r.l.", 1234.56, 0, 1234.56, 234.56, date(2026, 6, 15),
         comment="TST note 2", po="TST-PO-777"),
     row(None, "TSTH0003", "Vodafone Ltd", 800, 160, 960, comment="TST note 3", po=TRE_PO),  # no BU ID: found by company
     row("BU999", "TSTH0004", "Vodafone Ltd", 100, 20, 120),  # unknown BU ID
-    row("BU022", "TSTH0005", "Unknown Company Ltd", 100, 20, 120),  # unknown company
-    row("BU022", None, "Vodafone Ltd", 100, 20, 120),  # no invoice number
-    row("BU022", "TSTH0006", "Vodafone Ltd", "abc", 20, 120),  # net not a number
-    row("BU022", "TSTH0007", "Vodafone Ltd", 100, 20, 120),  # two Vodafone Ltd SOWs and no PO: cannot pick one
-    row("BU022", "TSTH0008", "Vodafone Ltd", 100, 20, 150, po=DEMO_PO),  # gross is not net + VAT
+    row("BU901", "TSTH0005", "Unknown Company Ltd", 100, 20, 120),  # unknown company
+    row("BU901", None, "Vodafone Ltd", 100, 20, 120),  # no invoice number
+    row("BU901", "TSTH0006", "Vodafone Ltd", "abc", 20, 120),  # net not a number
+    row("BU901", "TSTH0007", "Vodafone Ltd", 100, 20, 120),  # two Vodafone Ltd SOWs and no PO: cannot pick one
+    row("BU901", "TSTH0008", "Vodafone Ltd", 100, 20, 150, po=DEMO_PO),  # gross is not net + VAT
 ]
 IMPORTED = {"TSTH0001", "TSTH0002", "TSTH0003"}
 FILE_TOTALS = {"net": 7034.56, "vat": 1160.0, "gross": 8194.56, "paid": 6234.56}  # the three importable rows
@@ -136,7 +136,7 @@ def test_row_fields_are_imported(first):
     from app.db import SessionLocal
     from app.models import Account, Project
     with SessionLocal() as db:
-        assert db.get(Account, db.get(Project, _inv("TSTH0003").project_id).account_id).bu_id == "BU022"
+        assert db.get(Account, db.get(Project, _inv("TSTH0003").project_id).account_id).bu_id == "BU901"
 
 
 def test_receivables_use_the_balance_due(first):
@@ -181,7 +181,7 @@ def test_paid_total_in_the_database(first):
 def test_reupload_updates_by_invoice_number(c, first):
     rows = [list(r) for r in ROWS[:3]]
     rows[1][11] = 1234.56  # TSTH0002 now fully paid
-    rows.append(row("BU022", "TSTH0009", "Vodafone Procurement Company S.a r.l.", 50, 0, 50, on=date(2026, 4, 30),
+    rows.append(row("BU901", "TSTH0009", "Vodafone Procurement Company S.a r.l.", 50, 0, 50, on=date(2026, 4, 30),
                     start=date(2026, 4, 1), end=date(2026, 4, 30)))  # a new one in the same file
     r = upload(c, login(c, "finance"), workbook(rows))
     assert r.status_code == 200, r.text
@@ -209,7 +209,7 @@ def test_invoice_raised_in_project360_is_not_overwritten(c, first):
         own = db.query(Invoice).filter(Invoice.number.isnot(None), Invoice.kind != "History").first()
     if own is None:
         pytest.skip("no numbered invoice in the demo data")
-    r = upload(c, login(c, "finance"), workbook([row("BU022", own.number, "Vodafone Ltd", 1, 0, 1)], ()))
+    r = upload(c, login(c, "finance"), workbook([row("BU901", own.number, "Vodafone Ltd", 1, 0, 1)], ()))
     rep = r.json()
     assert rep["created"] == rep["updated"] == 0 and rep["skipped"][0]["row"] == 2
     assert "raised in Project 360" in rep["skipped"][0]["reason"]  # no PO number: said before any SOW lookup
@@ -268,7 +268,7 @@ def test_register_export_lists_imported_invoices_in_the_same_layout(c, first):
     got = {x[1]: x for x in ws.iter_rows(min_row=2, values_only=True) if x[1] in IMPORTED}
     assert set(got) == IMPORTED
     a = got["TSTH0001"]
-    assert a[0] == "BU022" and a[2] == "Vodafone Ltd" and a[6] == 500 and a[7] == 10
+    assert a[0] == "BU901" and a[2] == "Vodafone Ltd" and a[6] == 500 and a[7] == 10
     assert (a[8], a[9]) == (5000, 1000) and str(a[10]).startswith("=I") and a[13] == "TST SOW 1" and a[14] == DEMO_PO
     assert a[11] == 6000  # Gross is the template's =Net+VAT formula; the JSON register carries the value
     js = {x["Invoice Number"]: x for x in c.get("/api/reports/invoice-register?date_from=2026-05-31&date_to=2026-05-31", headers=h).json()}
@@ -315,7 +315,7 @@ def test_history_is_left_out_of_payment_sync(first, monkeypatch):
 # ---------------------------------------------------------------- review: the same month billed twice
 def _guard_setup(db):
     from app.models import Account, Invoice, Reconciliation, Sow
-    vf = db.query(Account).filter(Account.bu_id == "BU022").one()
+    vf = db.query(Account).filter(Account.bu_id == "BU901").one()
     sow = db.get(Sow, db.query(PurchaseOrder_()).filter_by(po_number=DEMO_PO).one().sow_id)
     other = db.get(Sow, db.query(PurchaseOrder_()).filter_by(po_number=TRE_PO).one().sow_id)
     rec = db.query(Reconciliation).filter(Reconciliation.account_id == vf.id, Reconciliation.month == "2026-11").one()
@@ -378,7 +378,7 @@ def test_month_billed_in_the_tracker_is_not_unbilled_wip(first):
     from app.services import report_service
     with SessionLocal() as db:
         from app.models import Account
-        vf = db.query(Account).filter(Account.bu_id == "BU022").one()
+        vf = db.query(Account).filter(Account.bu_id == "BU901").one()
         vf_projects = {p.id for p in db.query(Project).filter(Project.account_id == vf.id)}
         before = [r for r in report_service._wip_rows(db) if r[0] in vf_projects and r[1] == "2026-11"]
         _guard_setup(db)
