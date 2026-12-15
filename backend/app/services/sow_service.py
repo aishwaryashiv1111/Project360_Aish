@@ -75,7 +75,8 @@ def create_sow(db: Session, project: Project, template: SowTemplate | None, titl
     if parent:  # carry the team over from the previous SOW's forecast, with fresh mandays
         for fl in db.query(ForecastLine).filter(ForecastLine.sow_id == parent.id):
             db.add(ForecastLine(sow_id=sow.id, role=fl.role, employee_id=fl.employee_id, team=fl.team, location=fl.location,
-                                bill_rate_day=fl.bill_rate_day, cost_rate_day=fl.cost_rate_day, mandays={}))
+                                bill_rate_day=fl.bill_rate_day, cost_rate_day=fl.cost_rate_day, mandays={},
+                                grade=fl.grade, fte=fl.fte))
     return sow
 
 

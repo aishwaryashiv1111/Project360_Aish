@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, fmt } from '../api'
-import { Badge, CURRENCIES, FormModal, Table, Tabs, opts, useAction, useApp, useLoad } from '../components/ui'
+import { Badge, CURRENCIES, FormModal, Modal, Table, Tabs, opts, useAction, useApp, useLoad } from '../components/ui'
 
 const ROLES = ['admin', 'sales', 'pmo', 'finance', 'management'].map((r) => ({ v: r, l: r }))
 const TITLES = ['Administrator', 'CFO', 'Account Head', 'Sales Director', 'SOW Lead', 'PMO Lead', 'PMO Head', 'Finance Manager'].map((t) => ({ v: t, l: t }))
@@ -28,12 +28,7 @@ export default function Admin() {
     <>
       <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>
       <Tabs tabs={tabs} on={tab} set={setTab} />
-      {tab === 'Rate card' && <CrudTab path="/rate-cards" title="rate" initial={{ currency: 'GBP', location: 'Offshore' }}
-        cols={[{ h: 'Role', k: 'role' }, { h: 'Location', k: 'location' }, { h: 'Currency', k: 'currency' }, { h: 'Bill / day', n: 1, k: 'bill_rate_day' }, { h: 'Cost / day', n: 1, r: (r) => r.cost_rate_day ?? '—' },
-          { h: 'Margin', n: 1, r: (r) => (r.cost_rate_day === undefined ? '—' : fmt.pct(((r.bill_rate_day - r.cost_rate_day) / r.bill_rate_day) * 100)) }]}
-        fields={[{ k: 'role', label: 'Role', required: true }, { k: 'location', label: 'Location', type: 'select', options: [{ v: 'Offshore', l: 'Offshore' }, { v: 'Onshore', l: 'Onshore' }] },
-          { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES }, { k: 'bill_rate_day', label: 'Bill rate / day', type: 'number', required: true },
-          { k: 'cost_rate_day', label: 'Cost rate / day', type: 'number', required: true }]} />}
+      {tab === 'Rate card' && <RateCardTab />}
       {tab === 'Employees' && <CrudTab path="/employees" title="employee" initial={{ location: 'India', cost_currency: 'GBP', active: true }}
         cols={[{ h: 'Code', k: 'emp_code' }, { h: 'Name', k: 'name' }, { h: 'Designation', k: 'designation' }, { h: 'Location', k: 'location' },
           { h: 'Type', r: (e) => e.employment_type || 'Employee' }, { h: 'Cost / day', n: 1, r: (e) => (e.cost_rate_day === undefined ? '—' : fmt.money(e.cost_rate_day, e.cost_currency)) }, { h: 'Status', r: (e) => <Badge s={e.active ? 'Active' : 'Inactive'} tone={e.active ? 'green' : ''} /> }]}
@@ -106,5 +101,42 @@ function ClientNames() {
     <CrudTab path="/client-aliases" title="client name"
       cols={[{ h: 'Client name in timesheets', k: 'alias' }, { h: 'Account', k: 'account' }, { h: 'Added', r: (a) => fmt.date(a.created_at) }]}
       fields={[{ k: 'alias', label: 'Client name as in the timesheets', required: true }, { k: 'account_id', label: 'Account', type: 'select', num: true, required: true, options: opts(accounts) }]} />
+  </>
+}
+
+const LOCATIONS = ['UK', 'India', 'Onshore', 'Offshore'].map((x) => ({ v: x, l: x }))
+
+function RateCardTab() {
+  const { user } = useApp()
+  const act = useAction()
+  const [rep, setRep] = useState(null)
+  const [n, setN] = useState(0) // remounts the table after an upload
+  const canUpload = ['admin', 'finance', 'pmo'].includes(user.role)
+  const pick = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return
+    const r = await act(() => api.upload('/rate-cards/upload', f)); if (!r) return
+    setRep(r); setN((x) => x + 1)
+  }
+  return <>
+    {canUpload && <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+      <span className="muted small">Upload columns: Class, Role, Location, Currency, Day Rate, Valid From, Valid To. Uploading again updates the same rows.
+        The file has no day cost: add it to new rows here.</span>
+      <label className="btn">Upload rate card<input type="file" accept=".xlsx,.xlsm,.csv" hidden onChange={pick} /></label>
+    </div>}
+    <CrudTab key={n} path="/rate-cards" title="rate" initial={{ currency: 'GBP', location: 'UK' }}
+      cols={[{ h: 'Class', r: (r) => r.grade || '—' }, { h: 'Role', k: 'role' }, { h: 'Location', k: 'location' }, { h: 'Currency', k: 'currency' }, { h: 'Bill / day', n: 1, k: 'bill_rate_day' },
+        { h: 'Cost / day', n: 1, r: (r) => (r.cost_rate_day === undefined ? '—' : r.cost_rate_day ? r.cost_rate_day : <span className="badge amber">not set</span>) },
+        { h: 'Margin', n: 1, r: (r) => (!r.cost_rate_day ? '—' : fmt.pct(((r.bill_rate_day - r.cost_rate_day) / r.bill_rate_day) * 100)) },
+        { h: 'Valid', r: (r) => (r.valid_from || r.valid_to ? `${fmt.date(r.valid_from) || '…'} – ${fmt.date(r.valid_to) || '…'}` : 'Always') }]}
+      fields={[{ k: 'grade', label: 'Class' }, { k: 'role', label: 'Role', required: true }, { k: 'location', label: 'Location', type: 'select', options: LOCATIONS },
+        { k: 'currency', label: 'Currency', type: 'select', options: CURRENCIES }, { k: 'bill_rate_day', label: 'Bill rate / day', type: 'number', required: true },
+        { k: 'cost_rate_day', label: 'Cost rate / day', type: 'number', required: true },
+        { k: 'valid_from', label: 'Valid from', type: 'date' }, { k: 'valid_to', label: 'Valid to', type: 'date' }]} />
+    {rep && <Modal title="Rate card uploaded" onClose={() => setRep(null)}>
+      <p className="small">{rep.rows} rows read · {rep.created} created · {rep.updated} updated · {rep.unchanged} unchanged · {rep.skipped.length} skipped
+        {rep.cost_not_set > 0 && <> · {rep.cost_not_set} with no day cost yet</>}</p>
+      {rep.skipped.length > 0 && <Table rows={rep.skipped} cols={[{ h: 'Row', n: 1, k: 'row' }, { h: 'Reason', k: 'reason' }]} />}
+      <div className="modal-actions"><button className="primary" onClick={() => setRep(null)}>Close</button></div>
+    </Modal>}
   </>
 }

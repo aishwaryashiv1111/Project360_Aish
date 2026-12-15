@@ -3,7 +3,7 @@ import io
 import secrets
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,7 @@ from ..config import settings
 from ..db import get_db
 from ..integrations import zoho
 from ..models import (AuditLog, Deal, Entity, Event, FxRate, IntegrationRun, Invoice, Project, RateCard, Sow, User, Webhook)
-from ..security import current_user, require, strip_cost
+from ..security import audit, current_user, require, strip_cost
 from ..services import events, report_service
 from ..services.common import get_or_404
 from .crud import crud_router
@@ -24,8 +24,30 @@ entities_router = crud_router(Entity, "/admin/entities", ["code", "name", "curre
                                                           "next_invoice_no", "payment_terms_days", "accounting_system",
                                                           "accounting_tax_code", "accounting_account_code", "accounting_org_id"], ("finance",), ("code", "name"))
 fx_router = crud_router(FxRate, "/admin/fx-rates", ["currency", "rate_to_reporting"], ("finance",), ("currency", "rate_to_reporting"))
-ratecard_router = crud_router(RateCard, "/rate-cards", ["role", "location", "currency", "bill_rate_day", "cost_rate_day"],
+ratecard_router = crud_router(RateCard, "/rate-cards", ["grade", "role", "location", "currency", "bill_rate_day", "cost_rate_day",
+                                                       "valid_from", "valid_to"],
                               ("finance", "pmo"), ("role",), order=RateCard.role, strip=strip_cost)
+
+
+@ratecard_router.post("/upload")
+async def upload_rate_card(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(require("finance", "pmo"))):
+    """Rate card (.xlsx or CSV): Class, Role, Location, Currency, Day Rate, Valid From, Valid To (E06-S04). Uploading again
+    updates rows in place. New rows have no day cost (0, reported as cost_not_set) until Finance adds it."""
+    from ..services import forecast_import as fi
+    from ..services import reference_upload as ru
+    raw = await file.read()
+    if len(raw) > fi.MAX_BYTES:
+        raise HTTPException(422, "The file is larger than 10 MB.")
+    try:
+        result = fi.upload_rate_card(db, ru.read_table(raw, file.filename))
+    except ru.UploadError as e:
+        db.rollback()
+        raise HTTPException(422, str(e))
+    audit(db, user, "upload", "RateCard", None, {"file": file.filename, "rows": result["rows"], "created": result["created"],
+                                                  "updated": result["updated"], "unchanged": result["unchanged"],
+                                                  "skipped": len(result["skipped"]), "cost_not_set": result["cost_not_set"]})
+    db.commit()
+    return result
 
 VIEW = ("management", "finance", "pmo", "sales")
 FINANCIAL_ROLES = ("admin", "management", "finance", "pmo")
