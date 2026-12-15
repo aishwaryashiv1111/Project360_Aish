@@ -165,7 +165,7 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
     client_items = db.query(JobCodeMap).filter(JobCodeMap.sow_id == sow.id, (JobCodeMap.client_code.isnot(None)) |
                                                (JobCodeMap.bill_rate_day.isnot(None))).count()
     lines, pack = [], None
-    if client_items:  # the client prices by work item (e.g. Vodafone TRE): bill exactly what the timesheet pack shows
+    if client_items:  # the client prices by work item (e.g. the Release Domain demo SOW): bill exactly what the timesheet pack shows
         pack = timesheet_pack(db, sow, month)
         for row in pack["summary"]:
             if row["Effort in Days"] > 0 and row["Rate"]:

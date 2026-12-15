@@ -61,7 +61,7 @@ New SOWs are Signed when the row has a PO, an FF approval date or status Closed;
 (requested on the FF approval or sent date), as on signature. Imported SOWs whose end date has passed while the project is still active
 raise the `sow_expired` exception on the Controls page: raise an extension or close the project. The export shows the newest received PO per issuer.
 
-## 3. Client timesheet pack (Vodafone TRE)
+## 3. Client timesheet pack
 
 Built from approved Zoho People timesheets for one SOW and month. Each Zoho People job code is mapped (Timesheets &
 recon → Job code mapping) to a client work item.

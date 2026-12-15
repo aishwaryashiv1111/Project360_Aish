@@ -14,7 +14,7 @@ from app.main import app
 HEADERS = ["BU ID", "Invoice Number", "Company Name", "Invoice Date", "Inv From", "Inv To", "Rate", "Days/Hrs",
            "Net Invoice Amount", "VAT", "Gross Invoice Amount", "Paid Amount", "Paid Date", "Comments", "PO Number"]
 DEMO_PO = "ARIBA-PO-4500981234"  # the demo Vodafone UK PO in seed.py
-TRE_PO = "9900000101"  # the demo TRE SOW's PO
+RD_PO = "9900000101"  # the demo Release Domain SOW's PO
 
 
 def row(bu, number, company, net, vat, gross=None, paid=None, paid_on=None, rate=None, days=None, comment=None, po=None,
@@ -29,7 +29,7 @@ ROWS = [
     row("BU901", "TSTH0001", "Vodafone Ltd", 5000, 1000, None, 6000, date(2026, 6, 30), 500, 10, "TST SOW 1", DEMO_PO),  # gross: formula
     row("BU901", "TSTH0002", "Vodafone Procurement Company S.a r.l.", 1234.56, 0, 1234.56, 234.56, date(2026, 6, 15),
         comment="TST note 2", po="TST-PO-777"),
-    row(None, "TSTH0003", "Vodafone Ltd", 800, 160, 960, comment="TST note 3", po=TRE_PO),  # no BU ID: found by company
+    row(None, "TSTH0003", "Vodafone Ltd", 800, 160, 960, comment="TST note 3", po=RD_PO),  # no BU ID: found by company
     row("BU999", "TSTH0004", "Vodafone Ltd", 100, 20, 120),  # unknown BU ID
     row("BU901", "TSTH0005", "Unknown Company Ltd", 100, 20, 120),  # unknown company
     row("BU901", None, "Vodafone Ltd", 100, 20, 120),  # no invoice number
@@ -276,7 +276,7 @@ def test_register_export_lists_imported_invoices_in_the_same_layout(c, first):
     b = got["TSTH0002"]
     assert b[2] == "Vodafone Procurement Company S.a r.l." and b[13] == "TST note 2" and b[14] == "TST-PO-777"
     c3 = got["TSTH0003"]
-    assert c3[13] == "TST note 3" and c3[14] == TRE_PO
+    assert c3[13] == "TST note 3" and c3[14] == RD_PO
     assert c3[6] is None and c3[7] is None and c3[11] is None and (c3[8], c3[9]) == (800, 160)
 
 
@@ -317,7 +317,7 @@ def _guard_setup(db):
     from app.models import Account, Invoice, Reconciliation, Sow
     vf = db.query(Account).filter(Account.bu_id == "BU901").one()
     sow = db.get(Sow, db.query(PurchaseOrder_()).filter_by(po_number=DEMO_PO).one().sow_id)
-    other = db.get(Sow, db.query(PurchaseOrder_()).filter_by(po_number=TRE_PO).one().sow_id)
+    other = db.get(Sow, db.query(PurchaseOrder_()).filter_by(po_number=RD_PO).one().sow_id)
     rec = db.query(Reconciliation).filter(Reconciliation.account_id == vf.id, Reconciliation.month == "2026-11").one()
     rec.status = "Approved"
     # billed in the tracker across two months (period None), filed under another SOW of the account

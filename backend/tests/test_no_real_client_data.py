@@ -2,6 +2,7 @@
 
 The banned strings are built from fragments so this file does not flag itself."""
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -11,7 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 BANNED = [
     "STL" + "VF",
-    "VF-" + "TRE-",
+    "VF-T" + "RE-",
     "tre" + " domain",  # matched case-insensitively: team label, lead label and SOW title
     "VFSWTQ" + "00064100",
     "VFSWTQ" + "00064957",
@@ -28,6 +29,9 @@ BANNED = [
     "900" + "36",
     "6002" + ".4",
 ]
+
+# the client's programme label as a word, case-sensitive (so "tree", "entre" or a lowercase "tre" do not match)
+PROGRAMME_LABEL = re.compile(r"\b" + "T" + "RE" + r"\b")
 
 
 def _tracked_files():
@@ -49,8 +53,13 @@ def test_no_tracked_file_holds_real_client_codes_or_figures():
             continue
         if b"\0" in data[:8000]:
             continue  # binary file
-        text = data.decode("utf-8", errors="ignore").lower()
+        text = data.decode("utf-8", errors="ignore")
+        lower = text.lower()
         for s in BANNED:
-            if s.lower() in text:
+            if s.lower() in lower:
                 hits.append(f"{path.relative_to(ROOT)}: {s}")
+        m = PROGRAMME_LABEL.search(text)
+        if m:
+            line = text.count("\n", 0, m.start()) + 1
+            hits.append(f"{path.relative_to(ROOT)}:{line}: {m.group(0)}")
     assert not hits, "real client data found:\n" + "\n".join(hits)

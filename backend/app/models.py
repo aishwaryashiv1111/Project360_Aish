@@ -333,7 +333,7 @@ class JobCodeMap(Model):
     job_code: Mapped[str] = mapped_column(String(80))
     sow_id: Mapped[int] = mapped_column(ForeignKey("sows.id"))
     team: Mapped[str | None] = mapped_column(String(100))
-    # client work item, as the client's timesheet pack (e.g. Vodafone TRE) shows it
+    # client work item, as the client's timesheet pack (e.g. the Release Domain demo SOW) shows it
     client_code: Mapped[str | None] = mapped_column(String(60))  # Project code / defect id / PBI, e.g. RLS-1101
     budget_group: Mapped[str | None] = mapped_column(String(100))  # e.g. Test Management
     description: Mapped[str | None] = mapped_column(String(200))

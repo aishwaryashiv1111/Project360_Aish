@@ -1,4 +1,4 @@
-"""The three client/finance templates: Vodafone TRE timesheet pack, VF SOW tracker and the invoice register."""
+"""The three client/finance templates: Release Domain client timesheet pack, VF SOW tracker and the invoice register."""
 import io
 
 import pytest
@@ -35,10 +35,10 @@ def test_invoice_number_formats():
     assert render_number("{prefix}{yyyy}{mm}{dd}{seq:2}", "AVIVA", date(2026, 10, 31), 4, 1) == "AVIVA2026103104"
 
 
-def test_tre_pack_matches_the_nov26_template(c):
+def test_release_domain_pack_matches_the_nov26_template(c):
     pmo = login(c, "sowlead")
-    tre = _sow(c, pmo, "Release Domain")
-    pack = c.get(f"/api/sows/{tre['id']}/timesheet-pack?month=2026-11", headers=pmo).json()
+    rd = _sow(c, pmo, "Release Domain")
+    pack = c.get(f"/api/sows/{rd['id']}/timesheet-pack?month=2026-11", headers=pmo).json()
     assert pack["total_days"] == 63 and pack["timesheet_value"] == 28800
     assert pack["milestone_value"] == 28500 and pack["invoice_value"] == 28500 and pack["capped"] is True
     codes = {r["Project Code"]: (r["Effort in Days"], r["Rate"], r["Budget Group"]) for r in pack["summary"]}
@@ -46,7 +46,7 @@ def test_tre_pack_matches_the_nov26_template(c):
                      "RLS-1103": (20, 450, "Test Management"), "RLS-1201": (3, 600, "Release and Deployment")}
     assert {r["PO"] for r in pack["detail"]} == {"9900000101"}
 
-    r = c.get(f"/api/exports/timesheet-pack.xlsx?sow_id={tre['id']}&month=2026-11", headers=pmo)
+    r = c.get(f"/api/exports/timesheet-pack.xlsx?sow_id={rd['id']}&month=2026-11", headers=pmo)
     assert r.status_code == 200
     wb = load_workbook(io.BytesIO(r.content))
     assert wb.sheetnames == ["Budget Summary", "Summary", "Detailed timesheet"]
@@ -68,8 +68,8 @@ def test_tre_pack_matches_the_nov26_template(c):
 
 def test_capped_monthly_invoice_and_client_number(c):
     pmo, fin = login(c, "sowlead"), login(c, "finance")
-    tre = _sow(c, pmo, "Release Domain")
-    acc_id = tre["account_id"]
+    rd = _sow(c, pmo, "Release Domain")
+    acc_id = rd["account_id"]
     recs = [r for r in c.get("/api/reconciliations", headers=pmo).json() if r["account_id"] == acc_id and r["month"] == "2026-11"]
     rec = recs[0] if recs else None
     if not rec or rec["status"] != "Approved":
@@ -77,19 +77,19 @@ def test_capped_monthly_invoice_and_client_number(c):
         for who in ("sowlead", "pmolead", "pmohead"):
             body = {"comment": "Infra support job code is not billable"} if who == "pmohead" else {}
             assert c.post(f"/api/reconciliations/{rec['id']}/review", json=body, headers=login(c, who)).status_code == 200
-    r = c.post("/api/invoices/monthly", json={"sow_id": tre["id"], "month": "2026-11"}, headers=fin)
+    r = c.post("/api/invoices/monthly", json={"sow_id": rd["id"], "month": "2026-11"}, headers=fin)
     assert r.status_code == 200, r.text
     inv = r.json()
     assert inv["subtotal"] == 28500 and inv["tax"] == 5700 and inv["bill_to_name"] == "Vodafone Ltd"
     assert inv["lines"][0]["breakdown"] and inv["period_from"] == "2026-11-01" and inv["period_to"] == "2026-11-30"
     assert inv["client_reference"] == "9900000101"
     # the same month cannot be billed twice through the milestone
-    assert c.post("/api/invoices/monthly", json={"sow_id": tre["id"], "month": "2026-11"}, headers=fin).status_code == 400
-    # TRE's procurement route is Fieldglass: milestone and GRN come before the invoice is submitted (#31)
-    for step, body in [("Milestone Submitted", {"fieldglass_ref": "FG-MS-TRE-202611"}), ("GRN Approved", {})]:
+    assert c.post("/api/invoices/monthly", json={"sow_id": rd["id"], "month": "2026-11"}, headers=fin).status_code == 400
+    # The Release Domain SOW's procurement route is Fieldglass: milestone and GRN come before the invoice is submitted (#31)
+    for step, body in [("Milestone Submitted", {"fieldglass_ref": "FG-MS-DEMO-202611"}), ("GRN Approved", {})]:
         assert c.post(f"/api/invoices/{inv['id']}/transition", json={"to": step, **body}, headers=fin).status_code == 200
     # ... and Vodafone's invoice portal is Ariba (account procurement system), so its reference is needed (#31)
-    sub = c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Submitted", "portal_ref": "ARIBA-INV-TRE-202611"}, headers=fin).json()
+    sub = c.post(f"/api/invoices/{inv['id']}/transition", json={"to": "Submitted", "portal_ref": "ARIBA-INV-DEMO2-202611"}, headers=fin).json()
     assert sub["number"] == "VF2026113001"
 
 
@@ -112,27 +112,27 @@ def test_invoice_register_layout_and_vat_by_bill_to(c):
 
 def test_sow_tracker_columns_and_derived_values(c):
     pmo = login(c, "sowlead")
-    tre = _sow(c, pmo, "Release Domain")
-    rows = c.get(f"/api/reports/sow-tracker?account_id={tre['account_id']}", headers=pmo).json()
-    row = next(r for r in rows if r["sow_id"] == tre["id"])
+    rd = _sow(c, pmo, "Release Domain")
+    rows = c.get(f"/api/reports/sow-tracker?account_id={rd['account_id']}", headers=pmo).json()
+    row = next(r for r in rows if r["sow_id"] == rd["id"])
     assert row["SOW"] == "VF-UK" and row["FY"] == "FY 26/27" and row["Type"] == "T&M"
     assert row["Client PO"] == "9900000101" and row["Intermediary PO"] == "N/A" and row["SOW status"] == "Closed"
     assert row["Portal Approval"] == "2026-09-17" and "Received PO 9900000101" in row["Status Update"]
     grp = next(r for r in rows if r["Client Ref"] == "DEMO-CPR-0001")
     assert grp["Portal Raised"] == "N/A" and grp["Type"] == "Fixed" and grp["SOW"] == "VF-GROUP"
     # manual columns stay editable on a signed SOW
-    r = c.put(f"/api/sows/{tre['id']}/tracker", json={"client_manager": "JF", "tracker_status": "Open"}, headers=pmo)
+    r = c.put(f"/api/sows/{rd['id']}/tracker", json={"client_manager": "JF", "tracker_status": "Open"}, headers=pmo)
     assert r.status_code == 200
-    assert c.put(f"/api/sows/{tre['id']}/tracker", json={"tracker_status": "Maybe"}, headers=pmo).status_code == 422
-    assert c.post(f"/api/sows/{tre['id']}/status-notes", json={"text": "Dec timesheets sent to AP", "on": "2026-12-05"},
+    assert c.put(f"/api/sows/{rd['id']}/tracker", json={"tracker_status": "Maybe"}, headers=pmo).status_code == 422
+    assert c.post(f"/api/sows/{rd['id']}/status-notes", json={"text": "Dec timesheets sent to AP", "on": "2026-12-05"},
                   headers=pmo).status_code == 200
-    x = c.get(f"/api/exports/sow-tracker.xlsx?account_id={tre['account_id']}", headers=pmo)
+    x = c.get(f"/api/exports/sow-tracker.xlsx?account_id={rd['account_id']}", headers=pmo)
     ws = load_workbook(io.BytesIO(x.content)).active
     assert [h.value for h in ws[1]] == ["SOW", "FY", "Sandhata\nRef", "FF number / RICOH Ref / \nBid ID", "SOW Description", "Type",
                                         "Vodafone Manager", "VF PO\nSPOC", "Sandhata SPOC", "SOW Value\n(GBP)", "SOW Value\n(Euro / INR)",
                                         "Start \nDate", "End Date", "Sent to Vodafone", "FF\nRaised\nDate", "FF\nReview\nDate",
                                         "FF\nAccept \nDate", "FF\nApproval \nDate", "Vodafone PO", "RICOH PO", "SOW status", "Status Update"]
-    c.put(f"/api/sows/{tre['id']}/tracker", json={"client_manager": "AP", "tracker_status": ""}, headers=pmo)
+    c.put(f"/api/sows/{rd['id']}/tracker", json={"client_manager": "XC", "tracker_status": ""}, headers=pmo)
 
 
 def test_timesheet_upload_accepts_excel(c):

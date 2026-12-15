@@ -179,7 +179,7 @@ def _sent_from_history(s: Sow) -> date | None:
     return None
 
 
-# ================================================================ timesheet pack (client TRE)
+# ================================================================ client timesheet pack
 def _rate_for(db: Session, sow: Sow, emp_id: int | None, item: JobCodeMap | None) -> float:
     if item and item.bill_rate_day:
         return item.bill_rate_day
@@ -403,7 +403,7 @@ PACK_SUMMARY_KEYS = ["Supplier", "Budget Group", "Project Code", "Description", 
 
 
 def timesheet_pack_xlsx(pack: dict) -> bytes:
-    """Same three sheets and formulas as the client's TRE workbook; Invoice Value = MIN(timesheet value, milestone)."""
+    """Same three sheets and formulas as the client's timesheet workbook; Invoice Value = MIN(timesheet value, milestone)."""
     wb = _book()
     bs = wb.active
     bs.title = "Budget Summary"

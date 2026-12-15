@@ -126,7 +126,7 @@ def add_status_note(sow_id: int, data: dict = Body(...), db: Session = Depends(g
     return s.status_notes
 
 
-# ---------------------------------------------------------------- client timesheet pack (e.g. Vodafone TRE)
+# ---------------------------------------------------------------- client timesheet pack
 @router.get("/sows/{sow_id}/timesheet-pack")
 def timesheet_pack(sow_id: int, month: str = Query(..., pattern=r"^\d{4}-\d{2}$"), db: Session = Depends(get_db),
                    user=Depends(require(*PMO_FIN))):

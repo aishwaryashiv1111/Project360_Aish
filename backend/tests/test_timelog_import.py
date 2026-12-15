@@ -30,16 +30,16 @@ def line(emp, name, job, mgr, desc, status, days: dict):
 def sample_rows(pending_sow_days=True):
     d = DAYS
     rows = [
-        line("SAN3001", "Anil Prakash", "DEMO-RD-REL", "AP", "Release Management", "Approved",
+        line("SAN3001", "Anil Prakash", "DEMO-RD-REL", "XC", "Release Management", "Approved",
              {d[0]: "1", d[1]: 1, d[2]: "1", d[3]: "0.5"}),
-        line("SAN3001", "Anil Prakash", "DEMO-RD-REL", "AP", "Release Management", "Pending",
+        line("SAN3001", "Anil Prakash", "DEMO-RD-REL", "XC", "Release Management", "Pending",
              {d[4]: "1", d[5]: 1} if pending_sow_days else {d[4]: "1"}),
-        line("SAN3003", "Divya Francis", "DEMO-RD-TEST", "DF", "Test Management", "Approved",
+        line("SAN3003", "Divya Francis", "DEMO-RD-TEST", "XF", "Test Management", "Approved",
              {d[0]: 1, d[1]: "0.75", d[2]: "0"}),
-        line("SAN3003", "Divya Francis", "DEMO-RD-TEST", "DF", "Test Management", "Not Submitted", {d[3]: "1"}),
+        line("SAN3003", "Divya Francis", "DEMO-RD-TEST", "XF", "Test Management", "Not Submitted", {d[3]: "1"}),
         line("SAN1003", "Rahul Verma", "ZZ-DEMO-UNMAPPED", "KR", "Demo support", "Approved", {d[0]: "1", d[1]: 1.0}),
         [None] * (len(HEAD) + len(DAYS) + 1),  # blank row
-        line("SAN3004", "Ravi Desai", "DEMO-RD-LEAD", "RD", "Account Delivery Lead", "Approved", {}),  # nothing logged
+        line("SAN3004", "Ravi Desai", "DEMO-RD-LEAD", "XG", "Account Delivery Lead", "Approved", {}),  # nothing logged
     ]
     totals = ["Grand Total:", None, "", "", "", "", "", "", "", ""]
     for i in range(len(DAYS) + 1):
@@ -155,7 +155,7 @@ def test_line_details_and_mapping(c, uploaded):
     anil = next(t for t in lines if t["emp_code"] == "SAN3001")
     assert anil["client_name"] == "Demo Client"
     assert anil["job_description"] == "Release Management"
-    assert anil["approving_manager"] == "AP"
+    assert anil["approving_manager"] == "XC"
     assert anil["sow_number"]  # DEMO-RD-REL is in the demo job-code map
     rahul = next(t for t in lines if t["emp_code"] == "SAN1003")
     assert rahul["sow_number"] is None

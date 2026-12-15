@@ -180,8 +180,8 @@ def test_tracker_offers_oracle_and_email_and_keeps_fieldglass_dates(c, taas):
         set_route(c, taas, route)
         row = next(r for r in c.get("/api/reports/sow-tracker", headers=pmo).json() if r["sow_id"] == taas["id"])
         assert row["Portal Raised"] == "N/A" and row["Portal Approval"] == "N/A"
-    tre = next(r for r in c.get("/api/reports/sow-tracker", headers=pmo).json() if r["SOW Description"].startswith("Release Domain"))
-    assert tre["Portal Raised"] == "2026-09-11" and tre["Portal Approval"] == "2026-09-17"
+    rd = next(r for r in c.get("/api/reports/sow-tracker", headers=pmo).json() if r["SOW Description"].startswith("Release Domain"))
+    assert rd["Portal Raised"] == "2026-09-11" and rd["Portal Approval"] == "2026-09-17"
 
 
 # ---- review of PR #37: the Vodafone flow is Fieldglass milestone, GRN, then the invoice uploaded to the account's portal
