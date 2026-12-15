@@ -167,6 +167,7 @@ def pnl(db: Session, year: int | None = None) -> dict:
 
     tot = {k: r2(sum(p[k] for p in projects)) for k in ("contract_value", "revenue", "unbilled", "cost", "gross_margin", "margin_incl_unbilled",
                                                           "revenue_forecast", "cost_forecast", "receivable", "cost_not_set")}
+    tot["cost_not_set"] = int(tot["cost_not_set"])  # a count of lines, not money
     tot["margin_forecast"] = None if tot["cost_not_set"] else r2(tot["revenue_forecast"] - tot["cost_forecast"])
     tot["margin_pct_incl_unbilled"] = r2(tot["margin_incl_unbilled"] / (tot["revenue"] + tot["unbilled"]) * 100) if tot["revenue"] + tot["unbilled"] else 0
     tot["margin_pct"] = r2(tot["gross_margin"] / tot["revenue"] * 100) if tot["revenue"] else 0
