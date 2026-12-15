@@ -1,0 +1,8 @@
+Emp ID,Emp Name,Job Name,Project Name,Client Name,Work Item (Manager),Description(Job),Status,14-Dec-2026,15-Dec-2026,Total Divided Hours
+TST1002,Ben Carter,VF-INFRA-SUPPORT,Vodafone infra support,Vodafone UK,Demo Manager B,Infra support,Approved,1,,2
+TST1001,Asha Menon,DEMO-RD-SUPPORT,Release Domain,Vodafone Group,Demo Manager A,Release support,,1,1,2
+TST1003,Chitra Rao,Development,Integration platform,Northbridge,Demo Manager C,NB development,Approved,x,1,2
+TST1003,Chitra Rao,NB-IPM-002,Northbridge migration support,Northbridge,Demo Manager C,,Approved,,,0
+,,DEMO-RD-SUPPORT,Release Domain,Vodafone Group,Demo Manager A,,Approved,1,1,2
+TST1099,Dev Kapoor,DEMO-RD-SUPPORT,Release Domain,Vodafone Group,Demo Manager A,Release support,Approved,1,,1
+Total,,,,,,,,4,3,9

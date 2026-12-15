@@ -1,0 +1,5 @@
+Employee ID,Name,Email,Designation,Location,Cost / day,Cost currency,Type,Active
+TST1001,Asha Menon,asha.menon@demo.example,Integration Developer,India,90,GBP,Employee,Yes
+TST1002,Ben Carter,ben.carter@demo.example,Integration Architect,UK,480,GBP,Employee,Yes
+TST1003,Chitra Rao,chitra.rao@demo.example,Test Engineer,India,70,GBP,Employee,Yes
+TST1004,Deepa Shah,deepa.shah@demo.example,Release Coordinator,India,75,GBP,Employee,No
