@@ -75,7 +75,8 @@ def create_sow(db: Session, project: Project, template: SowTemplate | None, titl
     if parent:  # carry the team over from the previous SOW's forecast, with fresh mandays
         for fl in db.query(ForecastLine).filter(ForecastLine.sow_id == parent.id):
             db.add(ForecastLine(sow_id=sow.id, role=fl.role, employee_id=fl.employee_id, team=fl.team, location=fl.location,
-                                bill_rate_day=fl.bill_rate_day, cost_rate_day=fl.cost_rate_day, mandays={}))
+                                bill_rate_day=fl.bill_rate_day, cost_rate_day=fl.cost_rate_day, mandays={},
+                                grade=fl.grade, fte=fl.fte))
     return sow
 
 
@@ -119,24 +120,38 @@ def raise_po_request(db: Session, payload: dict):
 
 
 def forecast_summary(db: Session, sow: Sow) -> dict:
+    """Mandays, revenue, cost and margin per month. A line with days but no day cost (cost 0, e.g. imported from a rate
+    card without costs) is counted in cost_not_set, and the margin of the SOW and of its months is then None: a cost of
+    0 would show a false 100% margin."""
     lines = db.query(ForecastLine).filter(ForecastLine.sow_id == sow.id).all()
     months: dict[str, dict] = {}
+    uncosted = 0
     for fl in lines:
+        no_cost = not fl.cost_rate_day
+        counted = False
         for m, days in (fl.mandays or {}).items():
             d = float(days or 0)
-            row = months.setdefault(m, {"month": m, "mandays": 0, "revenue": 0, "cost": 0})
+            row = months.setdefault(m, {"month": m, "mandays": 0, "revenue": 0, "cost": 0, "cost_not_set": 0})
             row["mandays"] += d
             row["revenue"] += d * fl.bill_rate_day
-            row["cost"] += d * fl.cost_rate_day
+            row["cost"] += d * (fl.cost_rate_day or 0)
+            if no_cost and d:
+                row["cost_not_set"] += 1
+                counted = True
+        uncosted += counted
     rows = []
     for m in sorted(months):
         row = months[m]
-        row["margin"] = row["revenue"] - row["cost"]
-        row["margin_pct"] = r2(row["margin"] / row["revenue"] * 100) if row["revenue"] else 0
+        if row["cost_not_set"]:
+            row["margin"] = row["margin_pct"] = None
+        else:
+            row["margin"] = row["revenue"] - row["cost"]
+            row["margin_pct"] = r2(row["margin"] / row["revenue"] * 100) if row["revenue"] else 0
         rows.append({k: r2(v) if isinstance(v, float) else v for k, v in row.items()})
     rev = sum(r["revenue"] for r in rows)
     cost = sum(r["cost"] for r in rows)
     return {"months": rows, "total_mandays": r2(sum(r["mandays"] for r in rows)), "revenue": r2(rev), "cost": r2(cost),
-            "margin": r2(rev - cost), "margin_pct": r2((rev - cost) / rev * 100) if rev else 0,
+            "margin": None if uncosted else r2(rev - cost),
+            "margin_pct": None if uncosted else (r2((rev - cost) / rev * 100) if rev else 0), "cost_not_set": uncosted,
             "sow_value": sow.value, "variance_to_sow": r2(rev - (sow.value or 0)),
             "milestones_total": r2(sum(m.amount for m in db.query(Milestone).filter(Milestone.sow_id == sow.id)))}

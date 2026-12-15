@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -208,7 +208,7 @@ def sow(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
     return hide_cost(sow_dict(db, get_or_404(db, Sow, sow_id)), user)
 
 
-FORECAST_COST_KEYS = ("cost", "margin", "margin_pct")
+FORECAST_COST_KEYS = ("cost", "margin", "margin_pct", "cost_not_set")
 
 
 def hide_forecast_cost(summary: dict, user) -> dict:
@@ -338,7 +338,7 @@ def complete_milestone(mid: int, data: dict = Body(default={}), db: Session = De
 
 
 # ================================================================ forecast (resource loading with cost)
-FL_FIELDS = ["role", "employee_id", "team", "location", "bill_rate_day", "cost_rate_day", "mandays"]
+FL_FIELDS = ["role", "employee_id", "team", "location", "bill_rate_day", "cost_rate_day", "mandays", "grade", "fte"]
 
 
 @router.post("/sows/{sow_id}/forecast")
@@ -362,7 +362,8 @@ def update_forecast_line(fid: int, data: dict = Body(...), db: Session = Depends
     s = db.get(Sow, f.sow_id)
     allowed = FL_FIELDS if s.status != "Signed" else ["employee_id", "team"]
     apply(f, data, allowed)
-    if {"bill_rate_day", "role", "location"} & set(data) and s.status != "Signed":
+    # a line with a class takes the rate valid in its first month, so its months matter too
+    if ({"bill_rate_day", "role", "location", "grade"} & set(data) or ("mandays" in data and f.grade)) and s.status != "Signed":
         controls.check_rate(db, f, user)
     db.commit()
     return f.to_dict()
@@ -376,6 +377,34 @@ def delete_forecast_line(fid: int, db: Session = Depends(get_db), user=Depends(r
     db.delete(f)
     db.commit()
     return {"ok": True}
+
+
+@router.post("/sows/{sow_id}/forecast/upload")
+async def upload_forecast(sow_id: int, sheet: str | None = None, file: UploadFile = File(...), db: Session = Depends(get_db),
+                          user=Depends(require(*PMO))):
+    """Forecast workbook (the forecast template) for this SOW, priced from the rate card (E06-S04). Replaces the SOW's
+    forecast and creates or updates its milestones. Draft SOWs only: a Signed SOW needs a new version (extension SOW)."""
+    from ..services import forecast_import as fi
+    s = get_or_404(db, Sow, sow_id)
+    if s.status == "Signed":
+        raise HTTPException(409, "This SOW is Signed and locked. Start a new version (extension SOW) and upload the forecast there.")
+    if s.status != "Draft":
+        raise HTTPException(409, f"This SOW is {s.status}. Send it back to Draft (a new version) to upload its forecast.")
+    raw = await file.read()
+    if len(raw) > fi.MAX_BYTES:
+        raise HTTPException(422, "The file is larger than 10 MB.")
+    try:
+        result = fi.import_forecast(db, s, raw, user, sheet)
+    except fi.UploadError as e:
+        db.rollback()
+        raise HTTPException(422, str(e))
+    audit(db, user, "forecast_upload", "Sow", s.id, {
+        "file": file.filename, "sheet": result["sheet"], "applied": result["applied"], "lines_read": result["lines_read"],
+        "lines_created": result["lines_created"], "skipped": len(result["skipped"]), "replaced_lines": result["replaced_lines"],
+        "total_mandays": result["total_mandays"], "total_value": result["total_value"], "currency": result["currency"],
+        "milestones_created": result["milestones"]["created"], "milestones_updated": result["milestones"]["updated"]})
+    db.commit()
+    return result
 
 
 @router.get("/sows/{sow_id}/forecast")

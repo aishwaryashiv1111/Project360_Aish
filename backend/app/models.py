@@ -65,10 +65,13 @@ class FxRate(Model):
 class RateCard(Model):
     __tablename__ = "rate_cards"
     role: Mapped[str] = mapped_column(String(100))
-    location: Mapped[str] = mapped_column(String(20))  # Onshore | Offshore
+    location: Mapped[str] = mapped_column(String(20))  # Onshore | Offshore, or the delivery location (UK, India)
     currency: Mapped[str] = mapped_column(String(3))
     bill_rate_day: Mapped[float] = mapped_column(Float)
     cost_rate_day: Mapped[float] = mapped_column(Float)
+    grade: Mapped[str | None] = mapped_column(String(40))  # the client's class (grade), e.g. 'T 1' (E06-S04)
+    valid_from: Mapped[date | None] = mapped_column(Date)  # empty = always valid
+    valid_to: Mapped[date | None] = mapped_column(Date)
 
 
 class Holiday(Model):
@@ -269,6 +272,8 @@ class ForecastLine(Model):
     mandays: Mapped[dict] = mapped_column(JSON, default=dict)  # {"2026-12": 20, ...}
     rate_status: Mapped[str | None] = mapped_column(String(20))  # Standard | Pending | Approved | Rejected
     standard_rate_day: Mapped[float | None] = mapped_column(Float)  # rate card bill rate at the time of the check
+    grade: Mapped[str | None] = mapped_column(String(40))  # class from the forecast workbook (E06-S04)
+    fte: Mapped[float | None] = mapped_column(Float)
 
 
 PO_FLOW = ["Requested", "Awaiting Client Approval", "Received", "Rejected", "Closed"]

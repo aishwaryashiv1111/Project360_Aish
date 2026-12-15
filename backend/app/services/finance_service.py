@@ -375,16 +375,22 @@ def forecast(db: Session, months_ahead: int = 12, ctx: Ctx | None = None) -> dic
     months = [add_months(start, i) for i in range(months_ahead)]
     rows = {m: defaultdict(float) for m in months}
     live = {s.id: s for s in db.query(Sow).filter(Sow.status.in_(["Approved", "Sent to Client", "Signed"]))}
+    uncosted = defaultdict(set)  # month -> forecast lines with days but no day cost (their cost 0 is not real)
+    rev_c = cost_c = 0.0  # costed lines only, for the pipeline margin
     for fl in db.query(ForecastLine).filter(ForecastLine.sow_id.in_(list(live) or [-1])):
         sow = live[fl.sow_id]
         kind = "contracted" if sow.status == "Signed" else "likely"
         for m, d in (fl.mandays or {}).items():
             if m in rows:
                 d = float(d or 0)
-                rows[m][f"revenue_{kind}"] += fx(db, d * fl.bill_rate_day, sow.currency)
-                rows[m]["delivery_cost"] += fx(db, d * fl.cost_rate_day, sow.currency)
-    rev_c = sum(r["revenue_contracted"] + r["revenue_likely"] for r in rows.values())
-    cost_c = sum(r["delivery_cost"] for r in rows.values())
+                rev = fx(db, d * fl.bill_rate_day, sow.currency)
+                cost = fx(db, d * (fl.cost_rate_day or 0), sow.currency)
+                rows[m][f"revenue_{kind}"] += rev
+                rows[m]["delivery_cost"] += cost
+                if d and not fl.cost_rate_day:
+                    uncosted[m].add(fl.id)
+                else:
+                    rev_c, cost_c = rev_c + rev, cost_c + cost
     margin = (rev_c - cost_c) / rev_c if rev_c else 0.35
     open_deals = db.query(Deal).filter(Deal.stage.notin_(["Closed-Won", "Closed-Lost"])).all()
     spread = max(1, settings.pipeline_spread_months)
@@ -426,11 +432,13 @@ def forecast(db: Session, months_ahead: int = 12, ctx: Ctx | None = None) -> dic
         out.append({"month": m, "revenue_contracted": r2(r["revenue_contracted"]), "revenue_likely": r2(r["revenue_likely"]),
                     "revenue_pipeline": r2(r["revenue_pipeline"]), "revenue": r2(revenue), "delivery_cost": r2(dc), "bench": r2(bench),
                     "overheads": r2(over), "ebitda": r2(ebitda), "ebitda_pct": r2(ebitda / revenue * 100) if revenue else 0,
-                    "budget_revenue": r2(budget[m]["revenue"]), "revenue_vs_budget": r2(revenue - budget[m]["revenue"])})
+                    "budget_revenue": r2(budget[m]["revenue"]), "revenue_vs_budget": r2(revenue - budget[m]["revenue"]),
+                    "cost_not_set": len(uncosted[m])})
     last = hist[-3:]
     rr_rev = sum(h["revenue"] for h in last) / (len(last) or 1)
     rr_ebitda = sum(h["ebitda"] for h in last) / (len(last) or 1)
     return {"currency": settings.reporting_currency, "from": start, "months": out, "history": hist,
+            "cost_not_set": len(set().union(*uncosted.values())) if uncosted else 0,
             "assumptions": {"pipeline_spread_months": spread, "pipeline_margin_pct": r2(margin * 100),
                             "overheads_per_month": r2(over), "bench_per_month": r2(bench), "based_on_months": closed},
             "run_rate": {"revenue_month": r2(rr_rev), "ebitda_month": r2(rr_ebitda), "revenue_annualised": r2(rr_rev * 12),

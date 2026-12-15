@@ -92,3 +92,30 @@ recipient; you are the sender), then record the client's reply: *Confirmed* (by 
 client confirmation* is on, the month's T&M invoice stays in Draft (no Fieldglass milestone, submission or Books / Xero
 posting) until the latest version is Confirmed. Packs still waiting after `CONFIRMATION_DAYS` working days (default 5)
 appear in Exceptions.
+
+## 4. Rate card and SOW forecast workbook (E06-S04)
+
+**Rate card** (Admin → Rate card → **Upload rate card**, Finance or PMO; Excel or CSV): Class, Role, Location, Currency,
+Day Rate, Valid From, Valid To. A row is matched on class, role and location (spaces at the ends and case ignored),
+currency and Valid From, so uploading again updates the day rate and Valid To in place; a new Valid From adds the next
+rate period. The file has no day cost: new rows get cost 0 and show *not set* until Finance adds the cost; existing rows
+keep theirs. Sample: `docs/samples/Sample_Rate_Card.xlsx` (invented rates).
+
+**Forecast workbook** (SOW → Resource forecast → **Upload forecast**, PMO, Draft SOWs only): the forecast template.
+The sheet named after the SOW (number or client ref), or the only sheet with the table, or the one typed in *Sheet*.
+
+| Template | Project 360 |
+|---|---|
+| Class, Role, Location, FTE | Forecast line class, role, location (UK, India, …) and FTE |
+| Month columns (`Apr'26` …) and Mandays | Days per month (the months are used; a different Mandays is reported) |
+| Applicable Day Rate / Total Price | Not used: the rate card's rate valid in each month is used (a different rate is reported) |
+| Start Date / End Date | Period used to check milestone dates (else the SOW term) |
+| Milestone Name, % of payment, Milestone Date | Milestones by name: amount = % × total forecast value (rounding on the last one when they total 100%). A % cell (0.3) or text `30%`; a value above 100% is reported |
+
+Values are the ones Excel saved with the formulas. A line with no saved values is worked out only from the template's
+`ROUNDUP(FTE × days used, 0) ± n` when the days used are numbers; otherwise it is skipped: save the workbook in Excel first.
+A line with no rate on the rate card is skipped, never guessed. Uploading again replaces the SOW's forecast (people and
+teams on lines of the same class, role and location are kept); a Signed SOW needs a new version (extension SOW).
+Sample: `docs/samples/Sample_Forecast_Workbook.xlsx` (made-up names): 408 mandays, GBP 160,610 with the sample rate card.
+A forecast that differs from the SOW value is reported; the SOW value is not changed. Lines whose rate has no day cost
+show *cost not set*: the SOW, Reports and Executive forecast show no forecast margin for them (not a false 100%).

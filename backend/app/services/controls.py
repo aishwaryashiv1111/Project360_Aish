@@ -1,7 +1,8 @@
 """Controls from the SLT deck: maker-checker approvals, onboarding checklist, rate-card checks."""
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..models import (Approval, ForecastLine, Invoice, JobCodeMap, OnboardingTask, PmoIntake, Project, PurchaseOrder,
@@ -55,9 +56,37 @@ def decide(db: Session, a: Approval, user: User, approve: bool, comment: str | N
 
 
 # ------------------------------------------------------------------ rate card check (non-standard rates)
-def check_rate(db: Session, fl: ForecastLine, user: User | None):
+def norm(v) -> str:
+    """Matching form of a class, role or location: no spaces at the ends, any case."""
+    return str(v or "").strip().casefold()
+
+
+def valid_on(card: RateCard, on: date | None) -> bool:
+    return on is None or ((card.valid_from is None or card.valid_from <= on) and (card.valid_to is None or card.valid_to >= on))
+
+
+def find_rate(db: Session, role: str, location: str, currency: str, grade: str | None = None, on: date | None = None,
+              cards: list[RateCard] | None = None) -> RateCard | None:
+    """The rate card row for a forecast line. A line with a class (E06-S04) matches class, role and location ignoring
+    spaces at the ends and case, in the currency, valid on `on` (the latest Valid From wins). A line without a class
+    keeps the original exact match on role and location against rows without a class."""
+    if not norm(grade):
+        return db.query(RateCard).filter(RateCard.role == role, RateCard.location == location, RateCard.currency == currency,
+                                         or_(RateCard.grade.is_(None), RateCard.grade == "")).first()
+    rows = cards if cards is not None else db.query(RateCard).all()
+    found = [c for c in rows if (norm(c.grade), norm(c.role), norm(c.location)) == (norm(grade), norm(role), norm(location))
+             and c.currency == currency and valid_on(c, on)]
+    return max(found, key=lambda c: (c.valid_from or date.min, c.id), default=None)
+
+
+def first_month(fl: ForecastLine) -> date | None:
+    months = sorted(m for m, d in (fl.mandays or {}).items() if float(d or 0))
+    return date(int(months[0][:4]), int(months[0][5:7]), 1) if months else None
+
+
+def check_rate(db: Session, fl: ForecastLine, user: User | None, cards: list[RateCard] | None = None):
     sow = db.get(Sow, fl.sow_id)
-    card = db.query(RateCard).filter(RateCard.role == fl.role, RateCard.location == fl.location, RateCard.currency == sow.currency).first()
+    card = find_rate(db, fl.role, fl.location, sow.currency, fl.grade, first_month(fl), cards)
     fl.standard_rate_day = card.bill_rate_day if card else None
     if card and fl.bill_rate_day + 0.005 < card.bill_rate_day:
         approved = db.query(Approval).filter(Approval.kind == "rate_exception", Approval.entity_id == fl.id,

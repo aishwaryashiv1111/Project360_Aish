@@ -40,13 +40,15 @@ def _actual_cost_rows(db: Session):
 
 
 def _forecast_rows(db: Session):
-    """Yield (project_id, month, revenue, cost) in reporting currency from forecasts of live SOWs."""
+    """Yield (project_id, month, revenue, cost, uncosted) in reporting currency from forecasts of live SOWs. uncosted is
+    the forecast line's id when it has days that month but no day cost (cost 0 is then not a real cost), else None."""
     sows = {s.id: s for s in db.query(Sow).filter(Sow.status.in_(["Approved", "Sent to Client", "Signed"]))}
     for fl in db.query(ForecastLine).filter(ForecastLine.sow_id.in_(list(sows) or [-1])):
         sow = sows[fl.sow_id]
         for m, d in (fl.mandays or {}).items():
             d = float(d or 0)
-            yield sow.project_id, m, fx(db, d * fl.bill_rate_day, sow.currency), fx(db, d * fl.cost_rate_day, sow.currency)
+            yield (sow.project_id, m, fx(db, d * fl.bill_rate_day, sow.currency), fx(db, d * (fl.cost_rate_day or 0), sow.currency),
+                   fl.id if d and not fl.cost_rate_day else None)
 
 
 def _owed(i: Invoice) -> float:
@@ -87,10 +89,15 @@ def monthly(db: Session, year: int) -> list[dict]:
     for _, m, c, _d in _actual_cost_rows(db):
         if m in rows:
             rows[m]["cost_actual"] += c
-    for _, m, rev, c in _forecast_rows(db):
+    uncosted = defaultdict(set)
+    for _, m, rev, c, unc in _forecast_rows(db):
         if m in rows:
             rows[m]["revenue_forecast"] += rev
             rows[m]["cost_forecast"] += c
+            if unc:
+                uncosted[m].add(unc)
+    for m, r in rows.items():
+        r["cost_not_set"] = len(uncosted[m])  # forecast lines with days this month but no day cost
     out = []
     for m in _months(year):
         r = rows[m]
@@ -117,10 +124,13 @@ def pnl(db: Session, year: int | None = None) -> dict:
         if keep(m):
             agg[pid]["cost"] += c
             agg[pid]["days"] += d
-    for pid, m, rev, c in _forecast_rows(db):
+    uncosted = defaultdict(set)
+    for pid, m, rev, c, unc in _forecast_rows(db):
         if keep(m):
             agg[pid]["revenue_forecast"] += rev
             agg[pid]["cost_forecast"] += c
+            if unc:
+                uncosted[pid].add(unc)
     for pid, m, v in _wip_rows(db):
         if keep(m):
             agg[pid]["unbilled"] += v
@@ -133,12 +143,14 @@ def pnl(db: Session, year: int | None = None) -> dict:
             continue
         rev, cost = a["revenue"], a["cost"]
         frev, fcost = a["revenue_forecast"], a["cost_forecast"]
+        unc = len(uncosted[pid])  # forecast lines without a day cost: no forecast margin rather than a false one
         projects.append({
             "project_id": pid, "project_code": p.code, "project": p.name, "account": accounts[p.account_id].name,
             "entity": p.entity_code, "status": p.status, "service_line": p.service_line or "Unassigned", "contract_value": r2(a["contract_value"]),
             "revenue": r2(rev), "cost": r2(cost), "gross_margin": r2(rev - cost), "margin_pct": r2((rev - cost) / rev * 100) if rev else 0,
-            "revenue_forecast": r2(frev), "cost_forecast": r2(fcost), "margin_forecast": r2(frev - fcost),
-            "margin_pct_forecast": r2((frev - fcost) / frev * 100) if frev else 0,
+            "revenue_forecast": r2(frev), "cost_forecast": r2(fcost), "cost_not_set": unc,
+            "margin_forecast": None if unc else r2(frev - fcost),
+            "margin_pct_forecast": None if unc else (r2((frev - fcost) / frev * 100) if frev else 0),
             "billed_days": r2(a["days"]), "receivable": r2(a["receivable"]), "unbilled": r2(a["unbilled"]),
             "margin_incl_unbilled": r2(rev + a["unbilled"] - cost),
             "margin_pct_incl_unbilled": r2((rev + a["unbilled"] - cost) / (rev + a["unbilled"]) * 100) if rev + a["unbilled"] else 0,
@@ -154,10 +166,13 @@ def pnl(db: Session, year: int | None = None) -> dict:
                  "margin_pct": r2(v["gross_margin"] / v["revenue"] * 100) if v["revenue"] else 0} for k, v in g.items()]
 
     tot = {k: r2(sum(p[k] for p in projects)) for k in ("contract_value", "revenue", "unbilled", "cost", "gross_margin", "margin_incl_unbilled",
-                                                          "revenue_forecast", "cost_forecast", "margin_forecast", "receivable")}
+                                                          "revenue_forecast", "cost_forecast", "receivable", "cost_not_set")}
+    tot["cost_not_set"] = int(tot["cost_not_set"])  # a count of lines, not money
+    tot["margin_forecast"] = None if tot["cost_not_set"] else r2(tot["revenue_forecast"] - tot["cost_forecast"])
     tot["margin_pct_incl_unbilled"] = r2(tot["margin_incl_unbilled"] / (tot["revenue"] + tot["unbilled"]) * 100) if tot["revenue"] + tot["unbilled"] else 0
     tot["margin_pct"] = r2(tot["gross_margin"] / tot["revenue"] * 100) if tot["revenue"] else 0
-    tot["margin_pct_forecast"] = r2(tot["margin_forecast"] / tot["revenue_forecast"] * 100) if tot["revenue_forecast"] else 0
+    tot["margin_pct_forecast"] = None if tot["cost_not_set"] else (
+        r2(tot["margin_forecast"] / tot["revenue_forecast"] * 100) if tot["revenue_forecast"] else 0)
     return {"currency": settings.reporting_currency, "year": year, "totals": tot, "projects": projects,
             "by_account": roll("account"), "by_entity": roll("entity"), "by_service_line": roll("service_line"),
             "cost_by_location": cost_breakdown(db, months)}

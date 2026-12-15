@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Bar, ComposedChart, CartesianGrid, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, fmt } from '../api'
-import { Badge, Flow, FormModal, Modal, Table, Tabs, opts, useAction, useLoad } from '../components/ui'
+import { Badge, Flow, FormModal, Modal, Table, Tabs, opts, useAction, useApp, useLoad } from '../components/ui'
 import { SowTrackerCard } from '../components/ClientOutputs'
 
 const SOW_FLOW = ['Draft', 'In Review', 'Approved', 'Sent to Client', 'Signed']
@@ -113,8 +113,18 @@ function ForecastTab({ s, reload }) {
   const [emps] = useLoad('/employees')
   const [add, setAdd] = useState(false)
   const [draft, setDraft] = useState({})
+  const [rep, setRep] = useState(null)
+  const [sheet, setSheet] = useState('')
+  const { user } = useApp()
   const act = useAction()
   const locked = s.status === 'Signed'
+  const canUpload = s.status === 'Draft' && ['admin', 'pmo'].includes(user.role)
+  const upload = async (e) => {
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return
+    const q = sheet.trim() ? `?sheet=${encodeURIComponent(sheet.trim())}` : ''
+    const r = await act(() => api.upload(`/sows/${s.id}/forecast/upload${q}`, file)); if (!r) return
+    setRep(r); reload()
+  }
   const months = useMemo(() => monthsBetween(s.start_date, s.end_date, s.forecast_lines.flatMap((f) => Object.keys(f.mandays || {}))), [s])
   const val = (f, m) => (draft[f.id]?.[m] ?? f.mandays?.[m] ?? '')
   const saveCell = async (f, m, x) => {
@@ -139,17 +149,22 @@ function ForecastTab({ s, reload }) {
         <div className="card kpi"><div className="label">Forecast revenue</div><div className="value">{fmt.money(F.revenue, s.currency)}</div>
           <div className="sub">{F.variance_to_sow >= 0 ? '+' : ''}{fmt.money(F.variance_to_sow, s.currency)} vs SOW value</div></div>
         {costs && <div className="card kpi"><div className="label">Forecast cost</div><div className="value">{fmt.money(F.cost, s.currency)}</div></div>}
-        {costs && <div className={`card kpi ${F.margin_pct < 30 ? 'warn' : ''}`}><div className="label">Margin</div><div className="value">{fmt.pct(F.margin_pct)}</div>
-          <div className="sub">{fmt.money(F.margin, s.currency)}</div></div>}
+        {costs && <div className={`card kpi ${F.margin_pct != null && F.margin_pct < 30 ? 'warn' : ''}`}><div className="label">Margin</div><div className="value">{fmt.pct(F.margin_pct)}</div>
+          <div className="sub">{F.cost_not_set ? <><span className="badge amber">cost not set</span> on {F.cost_not_set} line{F.cost_not_set > 1 ? 's' : ''}</> : fmt.money(F.margin, s.currency)}</div></div>}
       </div>
       <div className="card flush" style={{ marginBottom: 16 }}>
         <div className="row" style={{ justifyContent: 'space-between', padding: '14px 18px 0' }}>
           <h2 style={{ margin: 0 }}>Resource loading (mandays per month)</h2>
-          {!locked && <button className="primary" onClick={() => setAdd(true)}>Add resource</button>}
+          <div className="row">
+            {canUpload && <input placeholder="Sheet (if several)" value={sheet} onChange={(e) => setSheet(e.target.value)} style={{ width: 150 }} />}
+            {canUpload && <label className="btn" title="Forecast template: Class, Role, Location, FTE and days per month; priced from the rate card. Replaces this forecast.">
+              Upload forecast<input type="file" accept=".xlsx,.xlsm" hidden onChange={upload} /></label>}
+            {!locked && <button className="primary" onClick={() => setAdd(true)}>Add resource</button>}
+          </div>
         </div>
         <div className="tablewrap" style={{ marginTop: 10 }}>
           <table>
-            <thead><tr><th>Role / person</th><th>Team</th><th className="n">Bill/day</th><th className="n">Cost/day</th>
+            <thead><tr><th>Class / role / person</th><th>Team</th><th className="n">Bill/day</th><th className="n">Cost/day</th>
               {months.map((m) => <th key={m} className="n">{fmt.month(m)}</th>)}<th className="n">Days</th><th className="n">Revenue</th><th className="n">Cost</th><th /></tr></thead>
             <tbody>
               {s.forecast_lines.length === 0 && <tr><td colSpan={months.length + 8} className="empty">Add the team that will deliver this SOW.</td></tr>}
@@ -158,10 +173,10 @@ function ForecastTab({ s, reload }) {
                 const emp = emps?.find((e) => e.id === f.employee_id)
                 return (
                   <tr key={f.id}>
-                    <td><b>{f.role}</b><div className="small muted">{emp ? emp.name : 'Unnamed'} · {f.location}</div>
+                    <td>{f.grade && <span className="badge">{f.grade}</span>} <b>{f.role}</b><div className="small muted">{emp ? emp.name : 'Unnamed'} · {f.location}{f.fte != null && ` · ${fmt.num(f.fte, 2)} FTE`}</div>
                       {['Pending', 'Approved', 'Rejected'].includes(f.rate_status) && <span className={`badge ${f.rate_status === 'Approved' ? 'green' : f.rate_status === 'Rejected' ? 'red' : 'amber'}`}
                         title={`Rate card ${fmt.num(f.standard_rate_day, 0)}/day`}>Below rate card: {f.rate_status === 'Pending' ? 'awaiting Finance' : f.rate_status.toLowerCase()}</span>}</td>
-                    <td>{f.team}</td><td className="n">{fmt.num(f.bill_rate_day, 0)}</td><td className="n">{c(f.cost_rate_day)}</td>
+                    <td>{f.team}</td><td className="n">{fmt.num(f.bill_rate_day, 0)}</td><td className="n">{costs && !f.cost_rate_day ? <span className="badge amber">cost not set</span> : c(f.cost_rate_day)}</td>
                     {months.map((m) => <td key={m} className="n">{locked ? (f.mandays?.[m] ?? '') :
                       <input className="inline-input" value={val(f, m)} onChange={(e) => setDraft((d) => ({ ...d, [f.id]: { ...(d[f.id] || {}), [m]: e.target.value } }))}
                         onBlur={(e) => draft[f.id]?.[m] !== undefined && saveCell(f, m, e.target.value)} />}</td>)}
@@ -188,6 +203,16 @@ function ForecastTab({ s, reload }) {
           </ComposedChart>
         </ResponsiveContainer></div>}
       {add && <AddResource s={s} rates={rates} emps={emps} onClose={() => { setAdd(false); reload() }} />}
+      {rep && <Modal title="Forecast uploaded" wide onClose={() => setRep(null)}>
+        <p className="small">Sheet {rep.sheet}: {rep.lines_read} lines read · {rep.lines_created} created · {rep.skipped.length} skipped.
+          {rep.applied ? <> Forecast now {fmt.num(rep.total_mandays)} mandays, {fmt.money(rep.total_value, rep.currency)}
+            {rep.replaced_lines > 0 && <> (replaced {rep.replaced_lines} lines)</>}.
+            Milestones: {rep.milestones.created} created · {rep.milestones.updated} updated{rep.milestones.percent_total != null && <> · {fmt.num(rep.milestones.percent_total, 2)}% of payment</>}.</> : <> {rep.message}</>}</p>
+        {rep.skipped.length > 0 && <><h3>Skipped lines</h3><Table rows={rep.skipped} cols={[{ h: 'Row', n: 1, k: 'row' }, { h: 'Reason', k: 'reason' }]} /></>}
+        {rep.milestones.skipped.length > 0 && <><h3>Milestones not changed</h3><Table rows={rep.milestones.skipped} cols={[{ h: 'Row', n: 1, k: 'row' }, { h: 'Reason', k: 'reason' }]} /></>}
+        {rep.warnings.length > 0 && <><h3>Check</h3><Table rows={rep.warnings} cols={[{ h: 'Row', n: 1, r: (w) => w.row || '' }, { h: 'Message', k: 'message' }]} /></>}
+        <div className="modal-actions"><button className="primary" onClick={() => setRep(null)}>Close</button></div>
+      </Modal>}
     </>
   )
 }
@@ -197,20 +222,20 @@ function AddResource({ s, rates, emps, onClose }) {
   const [v, setV] = useState({ location: 'Offshore' })
   const pickRate = (id) => {
     const r = rates.find((x) => x.id === Number(id))
-    if (r) setV((o) => ({ ...o, role: r.role, location: r.location, bill_rate_day: r.bill_rate_day, cost_rate_day: r.cost_rate_day }))
+    if (r) setV((o) => ({ ...o, grade: r.grade || null, role: r.role, location: r.location, bill_rate_day: r.bill_rate_day, cost_rate_day: r.cost_rate_day }))
   }
   return (
     <Modal title="Add resource to forecast" onClose={onClose}>
       <div className="form">
         <label className="f full">Pick from rate card<select onChange={(e) => pickRate(e.target.value)} defaultValue="">
-          <option value="">— or type below —</option>{(rates || []).map((r) => <option key={r.id} value={r.id}>{r.role} · {r.location} · {r.currency} {r.bill_rate_day}/{r.cost_rate_day}</option>)}</select></label>
+          <option value="">— or type below —</option>{(rates || []).map((r) => <option key={r.id} value={r.id}>{r.grade ? `${r.grade} · ` : ''}{r.role} · {r.location} · {r.currency} {r.bill_rate_day}/{r.cost_rate_day}</option>)}</select></label>
         <label className="f">Role<input value={v.role || ''} onChange={(e) => setV({ ...v, role: e.target.value })} /></label>
         <label className="f">Person (optional)<select value={v.employee_id || ''} onChange={(e) => {
           const emp = emps.find((x) => x.id === Number(e.target.value))
           setV({ ...v, employee_id: emp ? emp.id : null })
         }}><option value="">TBD</option>{opts(emps, (e) => `${e.name} · ${e.designation || ''}`).map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}</select></label>
         <label className="f">Team<input value={v.team || ''} onChange={(e) => setV({ ...v, team: e.target.value })} /></label>
-        <label className="f">Location<select value={v.location} onChange={(e) => setV({ ...v, location: e.target.value })}><option>Offshore</option><option>Onshore</option></select></label>
+        <label className="f">Location<select value={v.location} onChange={(e) => setV({ ...v, location: e.target.value })}><option>Offshore</option><option>Onshore</option><option>UK</option><option>India</option></select></label>
         <label className="f">Bill rate / day ({s.currency})<input type="number" value={v.bill_rate_day ?? ''} onChange={(e) => setV({ ...v, bill_rate_day: Number(e.target.value) })} /></label>
         <label className="f">Cost rate / day ({s.currency})<input type="number" value={v.cost_rate_day ?? ''} onChange={(e) => setV({ ...v, cost_rate_day: Number(e.target.value) })} /></label>
         <label className="f">Mandays per month (prefill)<input type="number" value={v.per_month ?? ''} onChange={(e) => setV({ ...v, per_month: Number(e.target.value) })} /></label>
