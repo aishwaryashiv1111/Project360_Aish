@@ -13,7 +13,9 @@ from .routers import auth, billing, crm, exports, finance, ops, platform, pmo, s
 from .services import controls, crm_service, sales_service, sow_service  # noqa: F401  (register event handlers)
 
 logging.basicConfig(level=logging.INFO)
-app = FastAPI(title="Project 360 API", version="1.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None,
+_api_docs = settings.environment != "production"  # no API docs or schema on a production instance
+app = FastAPI(title="Project 360 API", version="1.0.0", redoc_url=None,
+              docs_url="/api/docs" if _api_docs else None, openapi_url="/api/openapi.json" if _api_docs else None,
               description="Sandhata Lead-to-Cash platform: CRM, PMO, SOW, PO, forecast, timesheet reconciliation, invoicing and reporting.")
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
@@ -64,7 +66,7 @@ async def security_headers(request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if settings.environment == "production":
         resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if not request.url.path.startswith("/api/docs"):  # Swagger UI loads its assets from a CDN
@@ -98,7 +100,17 @@ def health():
             "whatsapp_mode": settings.whatsapp_mode, "db": settings.database_url.split(":")[0]}
 
 
-# Serve the built React app (frontend/dist) when present, so one container/port runs everything.
+def ui_file(dist: str, path: str) -> str:
+    """The file under dist for a UI path, or index.html (SPA routes). Never a file outside dist."""
+    root = os.path.realpath(dist)
+    f = os.path.realpath(os.path.join(root, path))
+    if path and os.path.commonpath([root, f]) == root and os.path.isfile(f):
+        return f
+    return os.path.join(root, "index.html")
+
+
+# Development and Codespaces: serve the built React app (frontend/dist) when present, so one port runs everything.
+# The Docker images serve the UI from the frontend container (nginx) instead.
 DIST = os.getenv("FRONTEND_DIST", os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist"))
 if os.path.isdir(DIST):
     app.mount("/assets", StaticFiles(directory=os.path.join(DIST, "assets")), name="assets")
@@ -108,7 +120,4 @@ if os.path.isdir(DIST):
         if path.startswith("api/"):
             from fastapi import HTTPException
             raise HTTPException(404, "Not found")
-        f = os.path.normpath(os.path.join(DIST, path))
-        if not f.startswith(os.path.normpath(DIST)):
-            f = ""
-        return FileResponse(f if path and os.path.isfile(f) else os.path.join(DIST, "index.html"))
+        return FileResponse(ui_file(DIST, path))

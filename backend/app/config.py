@@ -8,7 +8,7 @@ class Settings:
         self.jwt_hours = int(os.getenv("JWT_HOURS", "12"))
         self.reporting_currency = os.getenv("REPORTING_CURRENCY", "GBP")
         self.hours_per_day = float(os.getenv("HOURS_PER_DAY", "8"))
-        self.cors_origins = os.getenv("CORS_ORIGINS", "*").split(",")
+        self.cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
         self.seed_demo = os.getenv("SEED_DEMO", "true").lower() == "true"
         # Zoho
         self.zoho_mode = os.getenv("ZOHO_MODE", "mock")  # mock | live
