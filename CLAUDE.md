@@ -1,3 +1,5 @@
+@AGENTS.md
+
 # Project 360
 
 Sandhata's lead-to-cash control layer: SOWs, POs, forecasts, timesheet reconciliation, billing and reporting,
@@ -17,7 +19,12 @@ Bugs arrive as issues labelled `bug`: fix them like a story, with a test that fa
 - Run everything: `bash scripts/start-dev.sh` (API on :8000, UI on :5173, demo data, Zoho and accounting in mock mode).
 - Backend tests: `cd backend && python -m pytest -q` (must pass before every commit).
 - One test file: `cd backend && python -m pytest -q tests/test_client_outputs.py`.
-- Frontend check: `cd frontend && npm run build` (must build with no errors).
+- Backend lint: `cd backend && ruff check .` (security rules on; settings in `backend/pyproject.toml`).
+- Frontend checks: `cd frontend && npm run lint && npm run typecheck && npm test && npm run build`
+  (must pass with no errors; unit tests in `frontend/tests/`).
+- Production-like run: `docker compose up --build` (db, backend, frontend on :8000; `backend/Dockerfile`, `frontend/Dockerfile`).
+- Pipelines: `.github/workflows/ci.yml` and `approval.yml` are the company's (do not edit); Project 360's own are
+  `tests.yml` and `security-scan.yml`.
 
 ## Where things live
 
