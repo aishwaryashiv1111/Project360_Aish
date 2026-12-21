@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, fmt } from '../api'
+import { hasRole } from '../roles'
 import { Badge, CURRENCIES, FormModal, Modal, Table, Tabs, opts, useAction, useApp, useLoad } from '../components/ui'
 
 const ROLES = ['admin', 'sales', 'pmo', 'finance', 'management'].map((r) => ({ v: r, l: r }))
@@ -23,7 +24,7 @@ export default function Admin() {
   const { user } = useApp()
   const [tab, setTab] = useState('Rate card')
   const { cfg } = useApp()
-  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', ...(['admin', 'finance', 'management', 'pmo'].includes(user.role) ? ['Budgets'] : []), ...(cfg.features?.follow_ups ? ['Follow-up rules'] : []), ...(cfg.features?.conversations ? ['WhatsApp templates'] : []), ...(['admin', 'pmo'].includes(user.role) ? ['Client names'] : []), ...(user.role === 'admin' ? ['Users'] : []), ...(['admin', 'finance'].includes(user.role) ? ['Audit log'] : [])]
+  const tabs = ['Rate card', 'Employees', 'Billing entities & tax', 'FX rates', ...(hasRole(user, 'admin', 'finance', 'management', 'pmo') ? ['Budgets'] : []), ...(cfg.features?.follow_ups ? ['Follow-up rules'] : []), ...(cfg.features?.conversations ? ['WhatsApp templates'] : []), ...(hasRole(user, 'admin', 'pmo') ? ['Client names'] : []), ...(hasRole(user, 'admin') ? ['Users'] : []), ...(hasRole(user, 'admin', 'finance') ? ['Audit log'] : [])]
   return (
     <>
       <div className="page-head"><div><h1>Admin</h1><p>Reference data used across CRM, PMO and Finance.</p></div></div>

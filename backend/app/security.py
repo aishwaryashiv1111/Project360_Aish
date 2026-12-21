@@ -47,8 +47,13 @@ COST_ROLES = ("finance", "management", "pmo")  # who may see day costs, cost tot
 COST_FIELDS = ("cost_rate_day", "cost_currency")
 
 
+def has_role(user: User, *roles: str) -> bool:
+    """The one place a role is compared; routes still enforce access with require(...)."""
+    return user is not None and user.role in roles
+
+
 def can_see_cost(user: User) -> bool:
-    return user.role == "admin" or user.role in COST_ROLES
+    return has_role(user, "admin", *COST_ROLES)
 
 
 def strip_cost(row: dict, user: User) -> dict:

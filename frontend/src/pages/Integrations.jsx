@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api, fmt } from '../api'
 import { Badge, FormModal, Table, Tabs, useAction, useApp, useLoad } from '../components/ui'
 import { Link } from 'react-router-dom'
+import { hasRole } from '../roles'
 
 export default function Integrations() {
   const [s, reload] = useLoad('/integrations/status')
@@ -12,7 +13,7 @@ export default function Integrations() {
   return (
     <>
       <div className="page-head"><div><h1>Integrations</h1><p>How Project 360 talks to Zoho People, Zoho Analytics and any other system.</p></div></div>
-      <Tabs tabs={['CRM & accounting', 'Zoho', ...(cfg.features?.conversations ? ['Calls & WhatsApp'] : []), 'Event log', ...(user.role === 'admin' ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
+      <Tabs tabs={['CRM & accounting', 'Zoho', ...(cfg.features?.conversations ? ['Calls & WhatsApp'] : []), 'Event log', ...(hasRole(user, 'admin') ? ['Webhooks'] : []), 'API']} on={tab} set={setTab} />
       {tab === 'Calls & WhatsApp' && cfg.features?.conversations && <CommsSetup s={s} />}
       {tab === 'CRM & accounting' && <CoreSetup reload={reload} />}
       {tab === 'Zoho' && (

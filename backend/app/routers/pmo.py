@@ -283,23 +283,23 @@ def sow_transition(sow_id: int, data: dict = Body(...), db: Session = Depends(ge
 @router.get("/sows/{sow_id}/document")
 def sow_document(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
     """Printable HTML of the SOW (browser 'Save as PDF')."""
-    import html
-
     from fastapi.responses import HTMLResponse
+
+    from ..services.common import h
     s = get_or_404(db, Sow, sow_id)
     d = sow_dict(db, s)
-    ms = "".join(f"<tr><td>{html.escape(m['name'])}</td><td>{m['due_date'] or ''}</td><td style='text-align:right'>{m['amount']:,.2f}</td></tr>" for m in d["milestones"])
-    rc = "".join(f"<tr><td>{html.escape(f['role'])}</td><td>{f['location']}</td><td style='text-align:right'>{f['bill_rate_day']:,.2f}</td>"
+    ms = "".join(f"<tr><td>{h(m['name'])}</td><td>{h(m['due_date'])}</td><td style='text-align:right'>{m['amount']:,.2f}</td></tr>" for m in d["milestones"])
+    rc = "".join(f"<tr><td>{h(f['role'])}</td><td>{h(f['location'])}</td><td style='text-align:right'>{f['bill_rate_day']:,.2f}</td>"
                  f"<td style='text-align:right'>{sum(float(v or 0) for v in (f['mandays'] or {}).values()):g}</td></tr>" for f in d["forecast_lines"])
-    secs = "".join(f"<h2>{i}. {html.escape(x['title'])}</h2><div>{html.escape(x.get('body') or '').replace(chr(10), '<br>')}</div>"
+    secs = "".join(f"<h2>{i}. {h(x['title'])}</h2><div>{h(x.get('body')).replace(chr(10), '<br>')}</div>"
                    for i, x in enumerate(s.sections or [], 1))
-    body = f"""<!doctype html><html><head><meta charset=utf-8><title>{s.number}</title><style>
+    body = f"""<!doctype html><html><head><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="default-src 'none'; style-src 'unsafe-inline'"><title>{h(s.number)}</title><style>
 body{{font-family:Georgia,serif;max-width:800px;margin:40px auto;color:#222;line-height:1.5}} h1{{font-size:22px}} h2{{font-size:16px;margin-top:24px}}
 table{{border-collapse:collapse;width:100%;margin:8px 0}} td,th{{border:1px solid #ccc;padding:6px;font-size:13px}} .meta td{{border:none;padding:2px 8px 2px 0}}</style></head><body>
-<h1>Statement of Work — {html.escape(s.title)}</h1><table class=meta><tr><td><b>SOW number</b></td><td>{s.number} (v{s.version})</td></tr>
-<tr><td><b>Client</b></td><td>{html.escape(d['account'])}</td></tr><tr><td><b>Project</b></td><td>{d['project_code']} · {html.escape(d['project_name'])}</td></tr>
-<tr><td><b>Term</b></td><td>{s.start_date or 'TBC'} to {s.end_date or 'TBC'}</td></tr><tr><td><b>Commercials</b></td><td>{s.billing_model} · {s.currency} {s.value:,.2f}</td></tr>
-<tr><td><b>Status</b></td><td>{s.status}</td></tr></table>{secs}
+<h1>Statement of Work — {h(s.title)}</h1><table class=meta><tr><td><b>SOW number</b></td><td>{h(s.number)} (v{h(s.version)})</td></tr>
+<tr><td><b>Client</b></td><td>{h(d['account'])}</td></tr><tr><td><b>Project</b></td><td>{h(d['project_code'])} · {h(d['project_name'])}</td></tr>
+<tr><td><b>Term</b></td><td>{h(s.start_date or 'TBC')} to {h(s.end_date or 'TBC')}</td></tr><tr><td><b>Commercials</b></td><td>{h(s.billing_model)} · {h(s.currency)} {s.value:,.2f}</td></tr>
+<tr><td><b>Status</b></td><td>{h(s.status)}</td></tr></table>{secs}
 {'<h2>Milestones</h2><table><tr><th>Milestone</th><th>Due</th><th>Amount</th></tr>' + ms + '</table>' if ms else ''}
 {'<h2>Rate card</h2><table><tr><th>Role</th><th>Location</th><th>Day rate</th><th>Mandays</th></tr>' + rc + '</table>' if rc else ''}
 </body></html>"""

@@ -44,7 +44,7 @@ def decide(db: Session, a: Approval, user: User, approve: bool, comment: str | N
         raise HTTPException(400, f"Already {a.status}")
     if user.role not in APPROVERS:
         raise HTTPException(403, "Only Finance or Management can decide approvals")
-    if a.requested_by == user.id and user.role != "admin":
+    if a.requested_by == user.id:  # maker-checker applies to everyone, admin included
         raise HTTPException(403, "You can't approve your own request (maker-checker)")
     a.status, a.decided_by, a.decided_at, a.comment = ("Approved" if approve else "Rejected"), user.id, datetime.utcnow(), comment
     if a.kind == "rate_exception":

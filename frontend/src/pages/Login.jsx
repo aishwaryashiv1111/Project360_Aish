@@ -56,7 +56,7 @@ export default function Login() {
           <label className="f">Password<input value={password} onChange={(e) => setPassword(e.target.value)} type="password" required /></label>
           <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
           <div className="muted small">
-            Demo users (password <span className="mono">Project360!</span>):
+            Demo users (password: the DEMO_PASSWORD set for this copy):
             <div className="chips" style={{ marginTop: 6 }}>
               {DEMO.map(([k, l]) => <button type="button" className="chip" key={k} onClick={() => setEmail(`${k}@sandhata.com`)}>{l}</button>)}
             </div>

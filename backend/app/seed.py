@@ -1,5 +1,5 @@
 """Demo data for Project 360. Runs through the real services so handoffs, events and checks behave as in production.
-Names of people are fictional. Default password for all demo users: Project360!"""
+Names of people are fictional. Demo users sign in with the DEMO_PASSWORD environment variable."""
 from datetime import date
 
 from sqlalchemy.orm import Session
@@ -27,7 +27,21 @@ from .models import (
 )
 from .security import hash_password
 
-PASSWORD = "Project360!"  # noqa: S105  # published demo password; SEED_DEMO is refused in production
+
+def demo_password() -> str:
+    """Password for the demo users, from DEMO_PASSWORD. SEED_DEMO is refused in production, so demo users never exist there."""
+    import os
+
+    value = os.getenv("DEMO_PASSWORD", "")
+    if len(value) < 8:
+        raise RuntimeError("SEED_DEMO=true needs DEMO_PASSWORD (8 characters or more) in the environment or .env")
+    return value
+
+
+def _demo_user(db: Session, role: str, title: str | None = None):
+    """First demo user with this role (and title): seed steps act as a person, looked up by role, not by address."""
+    q = db.query(User).filter(User.role == role)
+    return (q.filter(User.title == title) if title else q).order_by(User.id).first()
 
 STANDARD_SECTIONS = [
     {"title": "Parties", "body": "This Statement of Work ({{sow_number}}) is entered into between {{entity_name}} (\"Supplier\") and {{client_name}} (\"Client\") on {{today}}."},
@@ -55,7 +69,7 @@ VF_SECTIONS = [
 def seed(db: Session):
     if db.query(User).first():
         return
-    pw = hash_password(PASSWORD)
+    pw = hash_password(demo_password())
     users = {k: User(email=f"{k}@sandhata.com", name=n, role=r, title=t, password_hash=pw) for k, n, r, t in [
         ("admin", "System Admin", "admin", "Administrator"),
         ("cfo", "Chief Financial Officer", "management", "CFO"),
@@ -407,7 +421,7 @@ def seed_target_reference(db: Session, demo: bool = True):
     if not db.query(Approval).first():
         ext = db.query(Sow).filter(Sow.sow_type == "Extension", Sow.status == "Draft").first()
         qa = db.query(ForecastLine).filter(ForecastLine.sow_id == ext.id, ForecastLine.role == "QA Automation Engineer").first() if ext else None
-        lead = db.query(User).filter(User.email == "sowlead@sandhata.com").first()
+        lead = _demo_user(db, "pmo", title="SOW Lead")
         if qa and lead:
             qa.bill_rate_day = 210  # client asked for a discount on the extension: below the 230 rate card
             controls.check_rate(db, qa, lead)
@@ -421,7 +435,7 @@ def seed_client_templates(db: Session):
     capped at the 28,500 milestone)."""
     from datetime import timedelta
 
-    from .models import BillToCompany, ForecastLine, Timesheet, User
+    from .models import BillToCompany, ForecastLine, Timesheet
     from .services import invoice_service, sow_service
     vf = db.query(Account).filter(Account.name == "Vodafone UK").first()
     if not vf or db.query(BillToCompany).filter(BillToCompany.account_id == vf.id).first():
@@ -433,9 +447,9 @@ def seed_client_templates(db: Session):
                         invoice_prefix="VPC", address="Luxembourg")
     db.add_all([ltd, vpc])
     db.flush()
-    admin = db.query(User).filter(User.role == "admin").first()
-    pmo = db.query(User).filter(User.email == "sowlead@sandhata.com").first() or admin
-    fin = db.query(User).filter(User.role == "finance").first() or admin
+    admin = _demo_user(db, "admin")
+    pmo = _demo_user(db, "pmo", title="SOW Lead") or admin
+    fin = _demo_user(db, "finance") or admin
 
     s_vf = db.query(Sow).filter(Sow.title == "API Integration Programme - Phase 2", Sow.parent_sow_id.is_(None)).first()
     if s_vf:

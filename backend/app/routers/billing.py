@@ -117,20 +117,20 @@ def _num(v, spec: str) -> str:
 
 @router.get("/{inv_id}/document")
 def document(inv_id: int, db: Session = Depends(get_db), user=Depends(require(*INVOICE_READ))):
-    import html
+    from ..services.common import h
     i = get_or_404(db, Invoice, inv_id)
     d = inv_dict(db, i)
     e = db.query(Entity).filter(Entity.code == i.entity_code).first()
     acc = db.get(Account, db.get(Project, i.project_id).account_id)
-    rows = "".join(f"<tr><td>{html.escape(str(ln['description']))}</td><td style=text-align:right>{_num(ln.get('quantity', 1), 'g')} {ln.get('unit', '')}</td>"
+    rows = "".join(f"<tr><td>{h(ln['description'])}</td><td style=text-align:right>{_num(ln.get('quantity', 1), 'g')} {h(ln.get('unit'))}</td>"
                    f"<td style=text-align:right>{_num(ln.get('rate'), ',.2f')}</td><td style=text-align:right>{ln['amount']:,.2f}</td></tr>" for ln in i.lines)
-    return HTMLResponse(f"""<!doctype html><html><head><meta charset=utf-8><title>{i.number or 'Draft invoice'}</title><style>
+    return HTMLResponse(f"""<!doctype html><html><head><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="default-src 'none'; style-src 'unsafe-inline'"><title>{h(i.number or 'Draft invoice')}</title><style>
 body{{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;color:#222}} table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ddd;padding:8px;font-size:13px;text-align:left}} .r{{text-align:right}}</style></head><body>
-<h2>{html.escape(e.name if e else '')}</h2><h1>{'TAX INVOICE ' + i.number if i.number else 'DRAFT INVOICE'}</h1>
-<p><b>Bill to:</b> {html.escape(acc.name)}<br><b>SOW:</b> {d['sow_number']} &nbsp; <b>PO:</b> {d['po_number'] or '—'} &nbsp; <b>Period:</b> {i.period or '—'}<br>
-<b>Issue date:</b> {i.issue_date or '—'} &nbsp; <b>Due:</b> {i.due_date or '—'}<br><b>Fieldglass:</b> {i.fieldglass_ref or '—'} {f" &nbsp; <b>Ariba:</b> {html.escape(i.ariba_ref)}" if i.ariba_ref else ''}{f" &nbsp; <b>{html.escape(i.portal_name)}:</b> {html.escape(i.portal_ref or '—')}" if i.portal_name and i.portal_name != 'Ariba' else ''}</p>
-<table><tr><th>Description</th><th class=r>Qty</th><th class=r>Rate</th><th class=r>Amount ({i.currency})</th></tr>{rows}
+<h2>{h(e.name if e else '')}</h2><h1>{'TAX INVOICE ' + h(i.number) if i.number else 'DRAFT INVOICE'}</h1>
+<p><b>Bill to:</b> {h(acc.name)}<br><b>SOW:</b> {h(d['sow_number'])} &nbsp; <b>PO:</b> {h(d['po_number'] or '—')} &nbsp; <b>Period:</b> {h(i.period or '—')}<br>
+<b>Issue date:</b> {h(i.issue_date or '—')} &nbsp; <b>Due:</b> {h(i.due_date or '—')}<br><b>Fieldglass:</b> {h(i.fieldglass_ref or '—')} {f" &nbsp; <b>Ariba:</b> {h(i.ariba_ref)}" if i.ariba_ref else ''}{f" &nbsp; <b>{h(i.portal_name)}:</b> {h(i.portal_ref or '—')}" if i.portal_name and i.portal_name != 'Ariba' else ''}</p>
+<table><tr><th>Description</th><th class=r>Qty</th><th class=r>Rate</th><th class=r>Amount ({h(i.currency)})</th></tr>{rows}
 <tr><td colspan=3 class=r>Subtotal</td><td class=r>{i.subtotal:,.2f}</td></tr>
-<tr><td colspan=3 class=r>{i.tax_name or 'Tax'} @ {i.tax_rate:g}%</td><td class=r>{i.tax:,.2f}</td></tr>
-<tr><td colspan=3 class=r><b>Total</b></td><td class=r><b>{i.currency} {i.total:,.2f}</b></td></tr></table></body></html>""")
+<tr><td colspan=3 class=r>{h(i.tax_name or 'Tax')} @ {i.tax_rate:g}%</td><td class=r>{i.tax:,.2f}</td></tr>
+<tr><td colspan=3 class=r><b>Total</b></td><td class=r><b>{h(i.currency)} {i.total:,.2f}</b></td></tr></table></body></html>""")

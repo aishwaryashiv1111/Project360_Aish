@@ -53,7 +53,7 @@ Requirements and design: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) · [docs/A
 2. On the repository page: **Code → Codespaces → Create codespace on main**.
 3. Wait for setup (about 3–4 minutes the first time). It installs Python and Node packages, starts PostgreSQL, and starts the app.
 4. The **PORTS** tab opens *Project 360 (UI)* on port 5173. If it doesn't open, click the globe icon next to port 5173.
-5. Sign in as `cfo@sandhata.com` / `Project360!` (other demo users are on the login page).
+5. Sign in as `cfo@sandhata.com` with the `DEMO_PASSWORD` you set in `.env` (other demo users are on the login page).
 
 Useful commands inside the Codespace terminal:
 
@@ -65,7 +65,7 @@ cd backend && pytest -q            # run the business-flow tests
 
 The demo data (Vodafone T&M programme, a Northbridge fixed-price SOW waiting on its PO, a new Helios deal in the PMO inbox, three months of timesheets and reconciliations) loads automatically on first start. To start with an empty system set `SEED_DEMO=false` before first start; an admin can then create users.
 
-### Demo users (password `Project360!`)
+### Demo users (password: `DEMO_PASSWORD` from `.env`)
 
 | Email | Role | Title (drives sign-off) |
 |---|---|---|

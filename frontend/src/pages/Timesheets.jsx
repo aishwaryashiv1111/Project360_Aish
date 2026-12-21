@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, fmt, lastMonth } from '../api'
+import { hasRole, hasTitle } from '../roles'
 import { Badge, Flow, FormModal, Kpi, Table, Tabs, opts, useAction, useApp, useLoad } from '../components/ui'
 
 const RECON_FLOW = ['Draft', 'SOW Lead Reviewed', 'PMO Lead Reviewed', 'Approved']
@@ -84,7 +85,7 @@ function ReconDetail({ id, onChange }) {
             {r.status !== 'Draft' && <button onClick={() => review(true)}>Send back</button>}
           </div>
         ) : <div className="alert ok" style={{ margin: 0 }}>Approved by PMO Head. T&amp;M invoices for this month can now be raised from Invoicing.
-          {(user.role === 'admin' || user.title === 'PMO Head') && <button className="sm" style={{ marginLeft: 10 }} onClick={async () => { await act(() => api.post(`/reconciliations/${id}/reopen`, {}), 'Reopened'); reload(); onChange() }}>Reopen</button>}</div>}
+          {(hasRole(user, 'admin') || hasTitle(user, 'PMO Head')) && <button className="sm" style={{ marginLeft: 10 }} onClick={async () => { await act(() => api.post(`/reconciliations/${id}/reopen`, {}), 'Reopened'); reload(); onChange() }}>Reopen</button>}</div>}
         <p className="small muted" style={{ marginBottom: 0 }}>Your title: <b>{user.title || user.role}</b>. Sign-off order is SOW Lead → PMO Lead → PMO Head.</p>
       </div>
       <div className="grid g4" style={{ marginBottom: 16 }}>

@@ -18,6 +18,12 @@ fi
 if [[ -n "${ZOHO_CLIENT_ID:-}" && "${CRM_SOURCE:-zoho_crm}" == "zoho_crm" && "${ZOHO_CRM_MODE:-mock}" == "mock" ]]; then
   export ZOHO_CRM_MODE=live
 fi
+# Demo users' password: DEMO_PASSWORD if set, otherwise one generated once and kept in .demo-password (git-ignored)
+if [[ -z "${DEMO_PASSWORD:-}" ]]; then
+  [[ -s .demo-password ]] || python3 -c 'import secrets; print(secrets.token_urlsafe(12))' > .demo-password
+  DEMO_PASSWORD="$(cat .demo-password)"
+fi
+export DEMO_PASSWORD
 pkill -f "uvicorn app.main:app" 2>/dev/null || true
 pkill -f "vite --host" 2>/dev/null || true
 for i in {1..30}; do python - <<'PY' && break || sleep 1
@@ -40,4 +46,4 @@ echo "  UI : port 5173   (open the forwarded address from the PORTS tab)"
 echo "       or port 8000, which serves the built UI and the API together"
 echo "  API: port 8000   /api/docs"
 echo "  Logs: tail -f /tmp/p360-api.log /tmp/p360-ui.log"
-echo "  Sign in: cfo@sandhata.com / Project360!  (other demo users on the login page)"
+echo "  Sign in: cfo@sandhata.com with the password in .demo-password, or your DEMO_PASSWORD (other demo users on the login page)"

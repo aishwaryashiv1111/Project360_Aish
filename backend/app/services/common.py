@@ -59,3 +59,10 @@ def parse_date(value) -> date | None:
         except ValueError:
             continue
     raise ValueError(f"Unrecognised date: {s}")
+
+
+def h(value) -> str:
+    """HTML-escape any value for printable documents; None becomes empty."""
+    import html
+
+    return "" if value is None else html.escape(str(value), quote=True)

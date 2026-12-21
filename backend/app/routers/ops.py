@@ -97,7 +97,7 @@ def approvals(status: str = "Pending", db: Session = Depends(get_db), user=Depen
     if status != "all":
         q = q.filter(Approval.status == status)
     return [{**a.to_dict(), "requested_by_name": names.get(a.requested_by), "decided_by_name": names.get(a.decided_by),
-             "can_decide": user.role in controls.APPROVERS and (a.requested_by != user.id or user.role == "admin")}
+             "can_decide": user.role in controls.APPROVERS and a.requested_by != user.id}
             for a in q.order_by(Approval.id.desc()).limit(300) if a.kind != "write_off" or can_see_cost(user)]  # write-offs hold invoice totals
 
 

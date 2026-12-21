@@ -29,7 +29,7 @@ Set `ENVIRONMENT=production`. The app refuses to start if any of these are unsaf
 | Setting | Rule |
 |---|---|
 | `JWT_SECRET` | random, at least 32 characters (`openssl rand -hex 32`) |
-| `SEED_DEMO` | `false` (demo users have a published password) |
+| `SEED_DEMO` | `false` (demo users are for test copies only) |
 | `CORS_ORIGINS` | the app's own address, e.g. `https://project360.sandhata.com` (never `*`) |
 | `DATABASE_URL` | PostgreSQL, e.g. `postgresql+psycopg://user:pass@host:5432/project360?sslmode=require` |
 
@@ -55,7 +55,7 @@ Google Workspace works the same way with `https://accounts.google.com/.well-know
 
 ```bash
 DATABASE_URL=... BACKUP_DIR=/backups RETAIN_DAYS=30 scripts/backup.sh
-pg_restore --clean --if-exists --no-owner --dbname="postgresql://user:pass@host/project360_restore" /backups/project360_<timestamp>.dump
+pg_restore --clean --if-exists --no-owner --dbname="$RESTORE_DATABASE_URL" /backups/project360_<timestamp>.dump
 ```
 
 ## 5. Integrations: switching to live

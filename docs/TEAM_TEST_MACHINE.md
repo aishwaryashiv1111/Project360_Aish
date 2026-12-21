@@ -87,4 +87,6 @@ PowerShell, set `$env:APP_PORT` again before `up` for Option B.
 
 ## Logins
 
-The demo users and the password are in the test plan; they are the same as in Codespaces.
+The demo users are in the test plan. Their password is `DEMO_PASSWORD` in the `.env` file next to `docker-compose.yml`:
+set it before the first start. The test plan and walkthroughs use `Project360!`, so a test machine can use that value.
+If it is missing, the backend stops at start-up with a message asking for it.

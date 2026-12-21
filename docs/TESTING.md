@@ -4,7 +4,7 @@ You do not need Claude for this, only a GitHub account with access to the repo.
 
 1. Open the pull request. Read the story's acceptance criteria and the "How to test it" steps.
 2. Click **Code > Codespaces > Create codespace on <branch>**. When it opens, run `bash scripts/start-dev.sh`.
-   Open the forwarded port 5173 to see the app with demo data. Sign in with the demo users in the README (password `Project360!`).
+   Open the forwarded port 5173 to see the app with demo data. Sign in with the demo users in the README; the password is in `.demo-password` at the top of the repository (created on first start), or your own `DEMO_PASSWORD`.
 3. Run the steps and check each acceptance criterion. Also try one thing the steps do not cover
    (a wrong file, an empty field, a large number, another role).
 4. If something fails, raise it with **New issue > Bug**, link the pull request, attach the anonymised sample

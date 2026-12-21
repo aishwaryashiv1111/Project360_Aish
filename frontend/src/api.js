@@ -32,9 +32,15 @@ export const api = {
   upload: (p, file) => { const f = new FormData(); f.append('file', file); return request('POST', p, f, true) },
   // opens an HTML document (SOW / invoice) in a new tab with auth
   async openDoc(p) {
+    // Open the window first (inside the click) so pop-up blockers allow it, then point it at the document.
+    // The document is shown from a blob URL, never written into the page, and the server's document
+    // carries a policy that blocks all scripts in it.
     const w = window.open('', '_blank')
     const html = await request('GET', p)
-    w.document.write(html); w.document.close()
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+    if (w) w.location.replace(url)
+    else window.open(url, '_blank', 'noopener')
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
   },
   async download(p, filename) {
     const res = await fetch(`/api${p}`, { headers: { Authorization: `Bearer ${auth.token}` } })
