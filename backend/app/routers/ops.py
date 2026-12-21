@@ -1,4 +1,5 @@
 """Target-architecture API: Zoho CRM sync, accounting posting, approvals, exceptions, onboarding, utilisation, budgets."""
+import logging
 from datetime import date
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
@@ -12,6 +13,8 @@ from ..security import audit, can_see_cost, current_user, require
 from ..services import controls, exceptions, invoice_service, report_service
 from ..services.common import get_or_404
 from .crud import crud_router
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(tags=["operations"])
 hooks = APIRouter(prefix="/webhooks", tags=["provider webhooks"])
@@ -35,7 +38,8 @@ def crm_sync(db: Session = Depends(get_db), user=Depends(require("sales", "pmo",
         out = zoho_crm.sync(db)
     except Exception as e:  # ZohoError / network
         db.rollback()
-        raise HTTPException(502, f"Zoho CRM sync failed: {e}") from e
+        log.warning("Zoho CRM sync failed: %s", e)
+        raise HTTPException(502, "Zoho CRM sync failed. Try again later; the error is in the server log.") from e
     audit(db, user, "sync", "zoho_crm", None, {"deals": out["deals"]})
     db.commit()
     return out
