@@ -14,8 +14,20 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import (RECON_FLOW, Account, Employee, ForecastLine, Holiday, Leave, Project, Reconciliation,
-                      RosterEntry, Sow, Timesheet, User)
+from ..models import (
+    RECON_FLOW,
+    Account,
+    Employee,
+    ForecastLine,
+    Holiday,
+    Leave,
+    Project,
+    Reconciliation,
+    RosterEntry,
+    Sow,
+    Timesheet,
+    User,
+)
 from . import events
 from .common import month_bounds, month_days, r2
 

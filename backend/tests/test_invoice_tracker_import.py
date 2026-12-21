@@ -75,8 +75,8 @@ def upload(c, h, data, name="Invoice_tracker.xlsx"):
 @pytest.fixture(scope="module")
 def first(c, monkeypatch_module):
     """Upload once with accounting.post_invoice made to fail, so any posting attempt would show."""
-    from app.integrations import accounting
     from app.db import SessionLocal
+    from app.integrations import accounting
     from app.models import Entity, Event
 
     def boom(*a, **k):
@@ -150,6 +150,7 @@ def test_receivables_use_the_balance_due(first):
 
 def test_due_date_from_payment_terms(first):
     from datetime import timedelta
+
     from app.db import SessionLocal
     from app.models import Entity
     inv = _inv("TSTH0003")
@@ -232,10 +233,11 @@ def test_no_posting_no_events_no_numbering(first):
 
 
 def test_history_invoice_cannot_be_posted(c, first):
+    from fastapi import HTTPException
+
     from app.db import SessionLocal
     from app.models import Invoice, User
     from app.services import invoice_service
-    from fastapi import HTTPException
     with SessionLocal() as db:
         inv = db.query(Invoice).filter(Invoice.number == "TSTH0003").one()
         inv.status = "Draft"  # even if someone moved it back, it must not reach Books / Xero
@@ -334,6 +336,7 @@ def PurchaseOrder_():
 
 def test_month_billed_in_the_tracker_cannot_be_invoiced_again(first):
     from fastapi import HTTPException
+
     from app.db import SessionLocal
     from app.models import User
     from app.services import invoice_service
@@ -354,6 +357,7 @@ def test_month_billed_in_the_tracker_cannot_be_invoiced_again(first):
 
 def test_tracker_override_does_not_waive_the_po_check(first):
     from fastapi import HTTPException
+
     from app.db import SessionLocal
     from app.models import PurchaseOrder, User
     from app.services import invoice_service

@@ -4,7 +4,7 @@ from datetime import date, datetime
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from ..models import (Account, Deal, Entity, ForecastLine, Milestone, Project, PurchaseOrder, Sow, SowTemplate, User)
+from ..models import Account, Deal, Entity, ForecastLine, Milestone, Project, PurchaseOrder, Sow, SowTemplate, User
 from . import events
 from .common import r2
 

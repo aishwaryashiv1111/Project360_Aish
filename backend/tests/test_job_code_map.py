@@ -102,7 +102,7 @@ def lines(c, h, month):
 
 def audit_rows(entity):
     from app.db import SessionLocal
-    from app.models import Sow, AuditLog
+    from app.models import AuditLog
     with SessionLocal() as db:
         return [(a.action, a.detail) for a in db.query(AuditLog).filter(AuditLog.entity == entity).order_by(AuditLog.id)]
 

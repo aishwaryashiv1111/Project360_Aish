@@ -157,6 +157,7 @@ def pack_confirmations(sow_id: int, month: str | None = Query(None, pattern=r"^\
 def pack_send(sow_id: int, data: dict = Body(...), db: Session = Depends(get_db), user=Depends(require("pmo", "finance"))):
     """Mark the SOW-month's pack Sent to client (date, recipient; the sender is you). reissue=true sends a new version."""
     import re
+
     from ..services import pack_confirmation as pc
     s = get_or_404(db, Sow, sow_id)
     month = data.get("month") or ""

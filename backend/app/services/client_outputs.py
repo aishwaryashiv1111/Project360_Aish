@@ -17,8 +17,22 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import (Account, BillToCompany, FxRate, Invoice, JobCodeMap, Milestone, PoChase, Project, PurchaseOrder, Sow,
-                      Timesheet, User, ForecastLine, Employee)
+from ..models import (
+    Account,
+    BillToCompany,
+    Employee,
+    ForecastLine,
+    FxRate,
+    Invoice,
+    JobCodeMap,
+    Milestone,
+    PoChase,
+    Project,
+    PurchaseOrder,
+    Sow,
+    Timesheet,
+    User,
+)
 from .common import month_bounds, r2
 
 TAX_ZERO = {"zero_rated": "VAT 0% (zero rated)", "reverse_charge": "VAT reverse charge", "exempt": "VAT exempt",

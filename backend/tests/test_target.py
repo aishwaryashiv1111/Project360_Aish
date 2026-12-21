@@ -128,6 +128,7 @@ def test_reports_utilisation_budget_dso(c):
 
 def test_sso_state_and_domain_rules():
     from fastapi import HTTPException
+
     from app.routers import sso
     st = sso.make_state("n1")
     assert sso.read_state(st)["nonce"] == "n1"
@@ -271,8 +272,8 @@ def test_ledger_upload_mapping_and_payroll(c):
 
 
 def test_monthly_pack_generated_and_scheduled(c):
-    from app.services import pack_service
     from app.db import SessionLocal
+    from app.services import pack_service
     fin, cfo = login(c, "finance"), login(c, "cfo")
     p = c.post("/api/finance/packs/2026-11", json={"send": True}, headers=fin).json()
     assert p["status"] == "Generated" and "SMTP" in p["detail"]  # no SMTP in tests: kept for download

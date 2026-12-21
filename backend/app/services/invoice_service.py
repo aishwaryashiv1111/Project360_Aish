@@ -160,8 +160,8 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
         history_note = f"Billed again despite invoice tracker {numbers}: {history_override_reason.strip()}"
     else:
         history_note = None
-    from .client_outputs import timesheet_pack
     from ..models import JobCodeMap
+    from .client_outputs import timesheet_pack
     client_items = db.query(JobCodeMap).filter(JobCodeMap.sow_id == sow.id, (JobCodeMap.client_code.isnot(None)) |
                                                (JobCodeMap.bill_rate_day.isnot(None))).count()
     lines, pack = [], None

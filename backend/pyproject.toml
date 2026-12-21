@@ -1,0 +1,30 @@
+[project]
+name = "project360-backend"
+version = "1.0.0"
+requires-python = ">=3.12"
+
+# pytest settings stay in pytest.ini (pythonpath, warning filters); pytest reads pytest.ini first.
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F: errors, I: import order, B: likely bugs, S: security (bandit rules)
+select = ["E", "F", "I", "B", "S"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependency markers are meant to be used as argument defaults.
+extend-immutable-calls = [
+    "fastapi.Depends", "fastapi.Query", "fastapi.File", "fastapi.Form",
+    "fastapi.Body", "fastapi.Header", "fastapi.Path",
+    # require("role") builds the role-check dependency once, at import time, by design (app/security.py).
+    "app.security.require",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is fine in tests; tests use the published demo password and fixed test secrets
+"tests/*" = ["S101", "S105", "S106"]

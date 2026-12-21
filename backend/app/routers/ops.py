@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..integrations import accounting, zoho_crm
+from ..integrations import zoho_crm
 from ..models import SERVICE_LINES, Approval, Budget, Invoice, OnboardingTask, Project, User
 from ..security import audit, can_see_cost, current_user, require
 from ..services import controls, exceptions, invoice_service, report_service

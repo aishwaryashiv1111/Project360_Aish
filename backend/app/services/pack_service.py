@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import IntegrationRun, ReportPack, User
-from . import events, finance_service as fs
+from . import events
+from . import finance_service as fs
 
 log = logging.getLogger("p360.pack")
 

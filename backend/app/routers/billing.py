@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Account, Entity, Invoice, Milestone, Project, PurchaseOrder, Sow
-from ..security import audit, current_user, require
+from ..security import audit, require
 from ..services import invoice_service
 from ..services.common import get_or_404, parse_date
 

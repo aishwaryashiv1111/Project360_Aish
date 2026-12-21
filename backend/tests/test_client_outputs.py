@@ -137,8 +137,9 @@ def test_sow_tracker_columns_and_derived_values(c):
 
 def test_timesheet_upload_accepts_excel(c):
     """Release 1: the PMO uploads the Zoho People export as it is, in Excel."""
-    from openpyxl import Workbook
     from datetime import date as d_
+
+    from openpyxl import Workbook
     pmo = login(c, "sowlead")
     wb = Workbook()
     ws = wb.active

@@ -5,7 +5,20 @@ from datetime import date, timedelta
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import (Account, Deal, Employee, ForecastLine, Invoice, PmoIntake, Project, PurchaseOrder, RosterEntry, Sow, Timesheet, User)
+from ..models import (
+    Account,
+    Deal,
+    Employee,
+    ForecastLine,
+    Invoice,
+    PmoIntake,
+    Project,
+    PurchaseOrder,
+    RosterEntry,
+    Sow,
+    Timesheet,
+    User,
+)
 from .common import fx, month_bounds, month_of, r2
 
 BILLED = ("Milestone Submitted", "GRN Approved", "Submitted", "Paid")

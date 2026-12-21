@@ -9,12 +9,11 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..integrations import comms
-from ..models import (Account, Activity, Communication, Contact, Deal, FollowUp, FollowUpRule, User, WhatsAppTemplate)
+from ..models import Account, Activity, Communication, Contact, Deal, FollowUp, FollowUpRule, User, WhatsAppTemplate
 from ..security import audit, current_user, require
 from ..services import events, sales_service
 from ..services.common import get_or_404, parse_date
 from .crud import crud_router
-
 
 
 def conversations_on():

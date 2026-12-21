@@ -4,8 +4,20 @@ from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import (Account, Deal, ForecastLine, Invoice, Milestone, PmoIntake, PoChase, Project, PurchaseOrder, Sow,
-                      SowTemplate, User)
+from ..models import (
+    Account,
+    Deal,
+    ForecastLine,
+    Invoice,
+    Milestone,
+    PmoIntake,
+    PoChase,
+    Project,
+    PurchaseOrder,
+    Sow,
+    SowTemplate,
+    User,
+)
 from ..security import audit, can_see_cost, current_user, require
 from ..services import controls, events, sow_service
 from ..services.common import get_or_404, r2
@@ -175,8 +187,8 @@ def sow_dict(db: Session, s: Sow, brief: bool = False) -> dict:
     pos = db.query(PurchaseOrder).filter(PurchaseOrder.sow_id == s.id).all()
     d["po_status"] = pos[-1].status if pos else None
     d["po_number"] = next((x.po_number for x in pos if x.po_number), None)
-    from ..services.client_outputs import fy_label
     from ..models import BillToCompany
+    from ..services.client_outputs import fy_label
     d["fy"] = fy_label(s)
     d["spoc_name"] = (db.get(User, s.spoc_id).name if s.spoc_id and db.get(User, s.spoc_id) else None)
     bt = db.get(BillToCompany, s.bill_to_id) if s.bill_to_id else None
@@ -271,8 +283,9 @@ def sow_transition(sow_id: int, data: dict = Body(...), db: Session = Depends(ge
 @router.get("/sows/{sow_id}/document")
 def sow_document(sow_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
     """Printable HTML of the SOW (browser 'Save as PDF')."""
-    from fastapi.responses import HTMLResponse
     import html
+
+    from fastapi.responses import HTMLResponse
     s = get_or_404(db, Sow, sow_id)
     d = sow_dict(db, s)
     ms = "".join(f"<tr><td>{html.escape(m['name'])}</td><td>{m['due_date'] or ''}</td><td style='text-align:right'>{m['amount']:,.2f}</td></tr>" for m in d["milestones"])

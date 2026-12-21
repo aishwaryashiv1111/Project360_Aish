@@ -1,13 +1,13 @@
 """Zoho CRM -> Project 360. Deals stay in Zoho CRM; Closed-Won deals (and their accounts) are synced in and
 handed to the PMO automatically. ZOHO_CRM_MODE=mock uses fixtures so the flow can be tried without credentials."""
-from datetime import date, datetime
+from datetime import datetime
 
 import httpx
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import Account, Contact, Deal, IntegrationRun, PmoIntake, User
+from ..models import Account, Contact, Deal, IntegrationRun, User
 from ..services import crm_service, events
 from ..services.common import parse_date
 from . import zoho

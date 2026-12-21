@@ -10,7 +10,20 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..integrations import zoho
-from ..models import (AuditLog, Deal, Entity, Event, FxRate, IntegrationRun, Invoice, Project, RateCard, Sow, User, Webhook)
+from ..models import (
+    AuditLog,
+    Deal,
+    Entity,
+    Event,
+    FxRate,
+    IntegrationRun,
+    Invoice,
+    Project,
+    RateCard,
+    Sow,
+    User,
+    Webhook,
+)
 from ..security import audit, current_user, require, strip_cost
 from ..services import events, report_service
 from ..services.common import get_or_404

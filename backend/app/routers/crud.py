@@ -1,5 +1,4 @@
 """Generic CRUD router factory for simple reference/master tables."""
-from datetime import date, datetime
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import Date, DateTime

@@ -18,8 +18,21 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import (Budget, Deal, Employee, Entity, ForecastLine, GlMap, Invoice, LedgerLine, PayrollCost, Project, RosterEntry, Sow,
-                      Timesheet)
+from ..models import (
+    Budget,
+    Deal,
+    Employee,
+    Entity,
+    ForecastLine,
+    GlMap,
+    Invoice,
+    LedgerLine,
+    PayrollCost,
+    Project,
+    RosterEntry,
+    Sow,
+    Timesheet,
+)
 from .common import fx, month_of, r2
 
 # ------------------------------------------------------------------ categories

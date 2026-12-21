@@ -17,6 +17,7 @@ MAX_FAILURES, WINDOW = 5, 15 * 60
 @router.post("/login")
 def login(request: Request, data: dict = Body(...), db: Session = Depends(get_db)):
     import time
+
     from ..config import settings
     email = (data.get("email") or "").lower().strip()
     key = f"{request.client.host if request.client else '-'}|{email}"

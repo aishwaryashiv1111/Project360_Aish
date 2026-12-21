@@ -223,7 +223,9 @@ def test_whatsapp_rules_and_webhooks(c):
 
 
 def test_meta_signature_check():
-    import hashlib, hmac
+    import hashlib
+    import hmac
+
     from app.config import settings
     from app.integrations import comms
     settings.whatsapp_app_secret = "s3cret"
@@ -260,6 +262,7 @@ def test_follow_up_rules_recurrence_and_leaderboard(c):
 def test_upgrade_existing_database(tmp_path):
     """A database created before this release gains the new columns and tables on start-up."""
     from sqlalchemy import create_engine, inspect, text
+
     import app.db as dbmod
     url = f"sqlite:///{tmp_path}/old.db"
     old = create_engine(url)

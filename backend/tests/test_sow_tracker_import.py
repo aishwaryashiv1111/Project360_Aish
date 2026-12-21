@@ -4,7 +4,7 @@ All workbooks here are synthetic: same layout as the client's tracker (header ro
 newlines and trailing spaces), made-up refs, names, values and PO numbers on the demo accounts.
 """
 import io
-from datetime import date, datetime
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient

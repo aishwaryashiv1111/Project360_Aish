@@ -9,10 +9,25 @@ from email.message import EmailMessage
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import (Approval, Deal, Employee, ForecastLine, Holiday, IntegrationRun, Invoice, JobCodeMap, Leave,
-                      OnboardingTask, PmoIntake, Project, PurchaseOrder, RosterEntry, Sow, Timesheet, User)
+from ..models import (
+    Approval,
+    Deal,
+    Employee,
+    ForecastLine,
+    Holiday,
+    IntegrationRun,
+    Invoice,
+    Leave,
+    OnboardingTask,
+    PmoIntake,
+    Project,
+    PurchaseOrder,
+    RosterEntry,
+    Sow,
+    Timesheet,
+    User,
+)
 from . import events
-from .common import r2
 
 log = logging.getLogger("p360.exceptions")
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}

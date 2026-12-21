@@ -4,8 +4,27 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
-from .models import (Account, Contact, Deal, Employee, Entity, FxRate, Holiday, JobCodeMap, Leave, Milestone, PmoIntake,
-                     Project, PurchaseOrder, RateCard, RosterEntry, Sow, SowTemplate, Timesheet, User)
+from .models import (
+    Account,
+    Contact,
+    Deal,
+    Employee,
+    Entity,
+    FxRate,
+    Holiday,
+    JobCodeMap,
+    Leave,
+    Milestone,
+    PmoIntake,
+    Project,
+    PurchaseOrder,
+    RateCard,
+    RosterEntry,
+    Sow,
+    SowTemplate,
+    Timesheet,
+    User,
+)
 from .security import hash_password
 
 PASSWORD = "Project360!"
@@ -103,8 +122,8 @@ def seed(db: Session):
     db.flush()
     E = {e.emp_code: e for e in emps}
 
-    from .services import crm_service, invoice_service, recon_service, sow_service
     from .integrations import zoho
+    from .services import crm_service, invoice_service, recon_service, sow_service
 
     def deal(acc, name, stage, amount, cur="GBP", owner=head, req=None, dtype="New", close=date(2026, 9, 15)):
         d = Deal(name=name, account_id=acc.id, amount=amount, currency=cur, owner_id=owner.id, account_head_id=acc.account_head_id,
@@ -225,6 +244,7 @@ def seed_sales_reference(db: Session, demo: bool = True):
     and fills in an existing database created before these features existed."""
     import random
     from datetime import datetime, timedelta
+
     from .models import Activity, Communication, FollowUp, FollowUpRule, WhatsAppTemplate
 
     if not db.query(FollowUpRule).first():
@@ -328,7 +348,7 @@ def seed_sales_reference(db: Session, demo: bool = True):
 
 def seed_target_reference(db: Session, demo: bool = True):
     """Target-architecture reference data. Idempotent and safe on an existing database: fills only empty fields."""
-    from .models import Budget, Deal, Employee, ForecastLine, Project, Sow, SERVICE_LINES
+    from .models import SERVICE_LINES, Budget, Deal, Employee, ForecastLine, Project
     from .services import controls
 
     defaults = {"UK": ("xero", "OUTPUT2", "200"), "US": ("xero", None, "200"), "IN": ("zoho_books", None, None), "AE": ("zoho_books", None, None)}
@@ -380,7 +400,7 @@ def seed_target_reference(db: Session, demo: bool = True):
                 rev, cost = plan[sl]
                 db.add(Budget(year=year, month=m, service_line=sl, revenue=rev, cost=cost))
     seed_finance_demo(db)
-    from .models import PurchaseOrder, RateCard, Approval
+    from .models import Approval, PurchaseOrder
     vf_po = db.query(PurchaseOrder).filter(PurchaseOrder.po_number == "ARIBA-PO-4500981234").first()
     if vf_po and not vf_po.valid_to:
         vf_po.valid_to = date(2027, 3, 31)
@@ -400,7 +420,8 @@ def seed_client_templates(db: Session):
     invented release-domain SOW whose November 2026 timesheet pack shows a capped month (63 days, 28,800 by timesheet,
     capped at the 28,500 milestone)."""
     from datetime import timedelta
-    from .models import BillToCompany, ForecastLine, Sow, Timesheet, User
+
+    from .models import BillToCompany, ForecastLine, Timesheet, User
     from .services import invoice_service, sow_service
     vf = db.query(Account).filter(Account.name == "Vodafone UK").first()
     if not vf or db.query(BillToCompany).filter(BillToCompany.account_id == vf.id).first():

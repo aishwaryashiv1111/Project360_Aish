@@ -9,7 +9,7 @@ import io
 import math
 import re
 import zipfile
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import pytest
