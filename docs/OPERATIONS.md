@@ -4,7 +4,14 @@ Owner (business): PMO Head · Owner (technical): Sandhata automation practice
 
 ## 1. Hosting
 
-Project 360 is one container (`Dockerfile`: React UI + FastAPI on port 8000) plus PostgreSQL 16.
+Project 360 is two containers plus PostgreSQL 16:
+
+- `backend/Dockerfile`: the FastAPI API on port 8000 (non-root, health check on `/api/health`).
+- `frontend/Dockerfile`: nginx (non-root) on port 8080, serving the built React UI and proxying `/api/` to the
+  backend at `http://backend:8000`. It sets the Content-Security-Policy and other security headers for the UI.
+
+`docker-compose.yml` wires them together. Put HTTPS in front of the frontend container (load balancer or
+reverse proxy); the API sends `Strict-Transport-Security` when `ENVIRONMENT=production`.
 
 | Option | App | Database |
 |---|---|---|
@@ -23,7 +30,7 @@ Set `ENVIRONMENT=production`. The app refuses to start if any of these are unsaf
 |---|---|
 | `JWT_SECRET` | random, at least 32 characters (`openssl rand -hex 32`) |
 | `SEED_DEMO` | `false` (demo users have a published password) |
-| `CORS_ORIGINS` | the app's own address, e.g. `https://project360.sandhata.com` |
+| `CORS_ORIGINS` | the app's own address, e.g. `https://project360.sandhata.com` (never `*`) |
 | `DATABASE_URL` | PostgreSQL, e.g. `postgresql+psycopg://user:pass@host:5432/project360?sslmode=require` |
 
 First start on an empty database: set `ADMIN_EMAIL` and `ADMIN_PASSWORD`; that admin then adds users and roles (Admin → Users). Remove `ADMIN_PASSWORD` afterwards.

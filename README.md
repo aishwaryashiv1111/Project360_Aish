@@ -119,13 +119,13 @@ In Project 360: **Accounts → Import from Zoho CRM**, import Accounts, then Con
 
 ```bash
 cp .env.example .env               # set JWT_SECRET
-docker compose up --build          # http://localhost:8000 (UI + API on one port)
+docker compose up --build          # http://localhost:8000 (nginx serves the UI and proxies /api to the API)
 ```
 
 To run it for a test team on an office machine (one copy per team, each on its own port), see
 [docs/TEAM_TEST_MACHINE.md](docs/TEAM_TEST_MACHINE.md).
 
-Without Docker: Python 3.12 and Node 20, then `bash scripts/setup.sh && bash scripts/start-dev.sh` (uses SQLite if `DATABASE_URL` isn't set).
+Without Docker: Python 3.12 and Node 22, then `bash scripts/setup.sh && bash scripts/start-dev.sh` (uses SQLite if `DATABASE_URL` isn't set).
 
 ## Push to GitHub
 
@@ -136,7 +136,21 @@ git remote add origin https://github.com/<org>/<repo>.git
 git push -u origin main
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the backend tests on PostgreSQL and builds the UI on every push.
+GitHub Actions on every push and pull request:
+
+- `.github/workflows/ci.yml`: the company VibeChecker pipeline (code review, then lint, type check, tests with coverage
+  and build for `backend/` and `frontend/`). Copied from the company template: do not edit it.
+- `.github/workflows/approval.yml`: a pull request into `main` needs an approval from an approver (company template).
+- `.github/workflows/tests.yml`: Project 360's own tests (backend on PostgreSQL, UI build).
+- `.github/workflows/security-scan.yml`: dependency audits (pip-audit, npm audit), secret scan (gitleaks) and
+  Trivy file-system and configuration scan; also weekly.
+
+Run the same checks locally:
+
+```bash
+cd backend && ruff check . && python -m pytest -q
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
+```
 
 ## Project layout
 
@@ -148,8 +162,13 @@ backend/app/
   routers/             REST API
   seed.py              demo data
 backend/tests/         end-to-end business-flow tests
+backend/Dockerfile     API image (non-root); backend/pyproject.toml holds the Ruff and coverage settings
 frontend/src/pages/    React screens
-.devcontainer/         Codespaces: Python 3.12 + Node 20 + PostgreSQL 16
+frontend/tests/        unit tests (Vitest)
+frontend/Dockerfile    UI image: Vite build served by nginx (frontend/nginx.conf: /api proxy, security headers)
+docker-compose.yml     db + backend + frontend for a production-like run
+AGENTS.md              company rules for AI coding assistants (CLAUDE.md imports it)
+.devcontainer/         Codespaces: Python 3.12 + Node 22 + PostgreSQL 16
 docs/                  requirements analysis and architecture
 samples/               example CTR and Zoho CRM CSV files
 ```

@@ -2,7 +2,8 @@
 
 Use this when testers cannot use Codespaces. One office laptop or desktop runs the application in Docker, and
 testers open it in their browser over the office network or VPN. Nothing is hosted in the cloud, and every
-integration stays in mock mode. Use demo data and the invented test files only.
+integration stays in mock mode. Each copy is three containers: `db` (PostgreSQL), `backend` (the API) and
+`frontend` (nginx, which serves the UI and passes `/api` to the API); only `frontend` is published on a port. Use demo data and the invented test files only.
 
 ## What the machine needs
 
@@ -68,7 +69,7 @@ $env:APP_PORT=8003; docker compose -p p360-team-c up -d
 | Stop without losing data | `docker compose stop` |
 | Start again | `docker compose start` |
 | Install the latest code | `git pull`, then `docker compose up -d --build` |
-| See the logs | `docker compose logs -f app` |
+| See the logs | `docker compose logs -f backend` (API) or `docker compose logs -f frontend` (web server) |
 | See what is running | `docker compose ls` |
 
 `down -v` deletes that copy's database, which is how a team gets fresh demo data before a test cycle. On
@@ -77,7 +78,8 @@ PowerShell, set `$env:APP_PORT` again before `up` for Option B.
 ## If testers cannot open the page
 
 1. On the machine itself, open `http://localhost:8000` (or the team's port). If that fails, run
-   `docker compose logs app` and look at the last lines.
+   `docker compose ps` (all three containers should be `healthy` or `running`) and
+   `docker compose logs backend`, and look at the last lines.
 2. If it works on the machine but not for testers, allow the port through the firewall. On Windows, allow
    Docker Desktop when it asks, or add an inbound rule for ports 8000 to 8003.
 3. Check that testers are on the office network or VPN. Do not expose these ports to the internet: the test
