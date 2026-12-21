@@ -122,6 +122,9 @@ cp .env.example .env               # set JWT_SECRET
 docker compose up --build          # http://localhost:8000 (UI + API on one port)
 ```
 
+To run it for a test team on an office machine (one copy per team, each on its own port), see
+[docs/TEAM_TEST_MACHINE.md](docs/TEAM_TEST_MACHINE.md).
+
 Without Docker: Python 3.12 and Node 20, then `bash scripts/setup.sh && bash scripts/start-dev.sh` (uses SQLite if `DATABASE_URL` isn't set).
 
 ## Push to GitHub

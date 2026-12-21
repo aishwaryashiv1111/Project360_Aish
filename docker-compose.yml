@@ -1,4 +1,5 @@
 # Production-like run: docker compose up --build  ->  http://localhost:8000
+# Several copies on one machine (one per test team): set APP_PORT and a project name, see docs/TEAM_TEST_MACHINE.md
 services:
   db:
     image: postgres:16
@@ -7,7 +8,7 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U p360"], interval: 5s, retries: 10 }
   app:
     build: .
-    ports: ["8000:8000"]
+    ports: ["${APP_PORT:-8000}:8000"]
     env_file: [.env]
     environment:
       DATABASE_URL: postgresql+psycopg://p360:p360@db:5432/project360
