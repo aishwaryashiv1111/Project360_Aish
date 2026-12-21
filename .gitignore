@@ -1,13 +1,42 @@
+# Each folder may have its own .gitignore; these apply everywhere.
+# Environment files: only the examples are committed
 .env
+.env.*
+!.env.example
+
+# Secrets, keys and data dumps never go in the repository
+*.pem
+*.key
+*.pfx
+*.p12
+*.sql
+*.dump
 *.db
+*.sqlite
+
+# Python
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+.venv/
+.coverage
+coverage.xml
+junit.xml
+backend/exports/
+
+# Node
 node_modules/
 frontend/dist/
-backend/exports/
-.venv/
+frontend/coverage/
+*.tsbuildinfo
+
+# Editors and OS
 .DS_Store
+.idea/
+.vscode/
+
+# Claude Code (local only)
 .claude/settings.local.json
 .claude/worktrees/
 CLAUDE.local.md

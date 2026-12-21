@@ -3,7 +3,7 @@ name: Claude CI auto-fix
 # Only for this private repository, where everyone with write access is trusted.
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["Project 360 tests"]
     types: [completed]
 
 permissions:

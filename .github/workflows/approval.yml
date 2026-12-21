@@ -1,0 +1,21 @@
+# Pull requests into main need an approval. The check re-runs when someone reviews, so it turns green
+# as soon as an approver approves. Approvers are managed centrally in sandhata/HA-AI-vibechecker (policy.yaml).
+name: VibeChecker approval
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: vibechecker-approval-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  approval:
+    uses: sandhata/HA-AI-vibechecker/.github/workflows/approval.yml@v1

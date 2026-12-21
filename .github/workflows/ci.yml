@@ -1,29 +1,27 @@
-name: CI
-on: [push, pull_request]
+# Runs the company's standard VibeChecker pipeline. Do not remove or edit the gates here;
+# change the shared pipeline in sandhata/HA-AI-vibechecker instead.
+name: VibeChecker pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: vibechecker-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env: { POSTGRES_USER: p360, POSTGRES_PASSWORD: p360, POSTGRES_DB: project360 }
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U p360" --health-interval 5s --health-retries 10
-    env:
-      DATABASE_URL: postgresql+psycopg://p360:p360@localhost:5432/project360
-    defaults: { run: { working-directory: backend } }
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: { python-version: "3.12" }
-      - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: pytest -q
-  frontend:
-    runs-on: ubuntu-latest
-    defaults: { run: { working-directory: frontend } }
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with: { node-version: "22" }
-      - run: npm ci || npm install
-      - run: npm run build
+  pipeline:
+    uses: sandhata/HA-AI-vibechecker/.github/workflows/standard.yml@v1
+    with:
+      # Optional AI review with your own model: set these repository variables and the VC_LLM_API_KEY secret.
+      llm-url: ${{ vars.VC_LLM_URL }}
+      llm-model: ${{ vars.VC_LLM_MODEL }}
+    secrets:
+      VC_LLM_API_KEY: ${{ secrets.VC_LLM_API_KEY }}
