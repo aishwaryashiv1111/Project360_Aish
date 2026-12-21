@@ -1,0 +1,3 @@
+# Reviewed false positives (gitleaks fingerprints). Add a line only after checking the finding is not a real secret.
+# Test-only JWT key in the test set-up (history; the current line carries gitleaks:allow).
+47388b71158e184602214d502bcbedb4fb05e3b1:backend/tests/conftest.py:generic-api-key:7
