@@ -1,0 +1,14 @@
+Employee ID,Date,From,To,Days,Leave Type
+TST1001,2026-12-19,,,1,Annual
+TST1001,2026-12-25,,,1,Annual
+TST9999,2026-12-16,,,1,Annual
+TST1004,2026-12-16,,,1,Annual
+TST1003,2026-12-15,,,1.5,Annual
+TST1003,,2026-12-10,2026-12-08,,Annual
+TST1003,,2027-01-01,2027-02-15,,Annual
+TST1003,,2027-01-04,2027-01-06,2,Annual
+TST1002,2026-12-14,,,abc,Annual
+TST1002,2026-12-15,,,,Annual
+tst1002,2026-12-15,,,,Sick
+TST1002,,,,1,Annual
+TST1002,2026-12-16,,,1,Annual leave approved by the delivery head after the client review

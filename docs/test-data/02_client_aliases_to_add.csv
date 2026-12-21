@@ -1,0 +1,8 @@
+Client name in timesheets,Account,Expected
+Vodafone Group,Vodafone UK,saved
+VOIS,Vodafone UK,saved
+Northbridge,Northbridge Bank,saved
+vodafone group,Northbridge Bank,refused: already a client name for Vodafone UK
+Helios Energy,Vodafone UK,refused: it is the name of another account
+,Vodafone UK,refused: client name is empty
+Kestrel,,refused: no account chosen

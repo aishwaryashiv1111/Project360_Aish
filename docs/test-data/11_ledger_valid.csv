@@ -1,0 +1,9 @@
+entity,month,account_code,account_name,account_type,amount,currency
+UK,2026-12,200,Sales,Revenue,98000,GBP
+UK,2026-12,310,Subcontractor costs,Direct Costs,12000,GBP
+UK,2026-12,477,Salaries,Expense,41000,
+UK,2026-12,469,Rent,Overhead,4500,
+UK,2026-12,489,Telephone & Internet,Overhead,"1,250",
+IN,2026-12,4000,Sales,Income,2500000,INR
+IN,2026-12,5000,Salaries,Expense,1800000,INR
+IN,2026-12,6100,Office rent,Expense,220000,INR

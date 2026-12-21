@@ -1,0 +1,11 @@
+Class,Role,Location,Currency,Day Rate,Valid From,Valid To
+,Engagement Lead,UK,GBP,900,2026-04-01,2027-03-31
+C7,,India,GBP,150,2026-04-01,2027-03-31
+C7,Data Analyst,India,POUNDS,150,2026-04-01,2027-03-31
+C7,Data Analyst,India,GBP,abc,2026-04-01,2027-03-31
+C7,Data Analyst,India,GBP,0,2026-04-01,2027-03-31
+C7,Data Analyst,India,GBP,150,2026-13-01,2027-03-31
+C7,Data Analyst,India,GBP,150,2027-03-31,2026-04-01
+C7,Data Analyst,India,GBP,150,2026-04-01,2027-03-31
+ c7 ,data analyst,INDIA,gbp,155,01/04/2026,2027-03-31
+C7,Data Analyst,Offshore Delivery Centre Bengaluru,GBP,150,,
