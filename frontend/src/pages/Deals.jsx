@@ -44,7 +44,7 @@ export function Deals() {
   const [show, setShow] = useState(params.get('new') ? 'new' : null)
   const act = useAction()
   const nav = useNavigate()
-  const { cfg, user } = useApp()
+  const { cfg } = useApp()
   const zohoCrm = cfg.crm_source === 'zoho_crm'
   const sync = async () => {
     const r = await act(() => api.post('/integrations/zoho-crm/sync'))

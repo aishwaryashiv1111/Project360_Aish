@@ -5,7 +5,7 @@ import { Badge, CURRENCIES, ENTITIES, FormModal, Table, opts, useAction, useApp,
 import AccountPicker from '../components/AccountPicker'
 
 export function Projects() {
-  const [rows, reload] = useLoad('/projects')
+  const [rows] = useLoad('/projects')
   const [accounts, reloadAccounts] = useLoad('/crm/accounts')
   const [users] = useLoad('/users')
   const [show, setShow] = useState(false)

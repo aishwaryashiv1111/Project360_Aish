@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, auth, fmt } from '../api'
+import { api, auth } from '../api'
 import { Badge, FormModal, Modal, useAction, useApp, useLoad } from './ui'
 
 const OUTCOMES = ['Interested', 'Call back later', 'Sent details', 'Not reachable', 'Wrong contact', 'Not interested']
@@ -192,7 +192,7 @@ export function FollowUpForm({ initial = {}, contacts, onClose, onSaved }) {
   const [users] = useLoad('/users')
   return (
     <FormModal title={initial.id ? 'Edit follow-up' : 'New follow-up'} onClose={onClose} submitLabel="Save follow-up"
-      initial={{ channel: 'Call', due_local: localInput(atTime(1, 10)), owner_id: user.id, ...initial, due_local: initial.due_at ? localInput(fromUtc(initial.due_at)) : localInput(atTime(1, 10)) }}
+      initial={{ channel: 'Call', owner_id: user.id, ...initial, due_local: initial.due_at ? localInput(fromUtc(initial.due_at)) : localInput(atTime(1, 10)) }}
       fields={[
         { k: 'title', label: 'What needs to happen', required: true, full: true },
         { k: 'due_local', label: 'Due', type: 'datetime-local', required: true },

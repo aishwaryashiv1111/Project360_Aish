@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, fmt } from '../api'
+import { fmt } from '../api'
 import { CallButton, FollowUpCard, FollowUpForm, RecordingPlayer, WhatsAppButton, WhatsAppThread, dur, fromUtc } from '../components/Comms'
 import { Badge, Table, Tabs, useApp, useLoad } from '../components/ui'
 
