@@ -35,7 +35,8 @@ def check_production_config():
     if settings.environment != "production":
         return
     problems = []
-    if settings.jwt_secret == "dev-only-change-me" or len(settings.jwt_secret) < 32:  # noqa: S105  # rejects the dev default
+    known = ("dev-only-change-me", "replace-with-a-long-random-string-at-least-32-chars")  # defaults and .env.example
+    if settings.jwt_secret in known or len(settings.jwt_secret) < 32:
         problems.append("JWT_SECRET must be a random string of at least 32 characters")
     if settings.seed_demo:
         problems.append("SEED_DEMO must be false (demo users have a published password)")

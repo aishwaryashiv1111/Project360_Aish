@@ -107,3 +107,10 @@ def test_ui_files_cannot_escape_the_ui_folder(tmp_path):
     assert ui_file(str(dist), "deals/42") == str(dist / "index.html")  # SPA route
     assert ui_file(str(dist), "../dist-private/secret.txt") == str(dist / "index.html")
     assert ui_file(str(dist), "/etc/passwd") == str(dist / "index.html")
+
+
+def test_production_refuses_the_example_jwt_secret(monkeypatch):
+    _safe_production(monkeypatch, "https://p360.example.com")
+    monkeypatch.setattr(settings, "jwt_secret", "replace-with-a-long-random-string-at-least-32-chars")
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        check_production_config()
