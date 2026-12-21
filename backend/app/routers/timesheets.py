@@ -85,7 +85,7 @@ def _save_job_code(db: Session, m: JobCodeMap, data: dict, user, action: str) ->
         try:
             m.bill_rate_day = r2(float(data["bill_rate_day"]))
         except (TypeError, ValueError):
-            raise HTTPException(422, "The day rate must be a number")
+            raise HTTPException(422, "The day rate must be a number") from None
     sow = db.get(Sow, m.sow_id) if m.sow_id else None
     if not sow:
         raise HTTPException(422, "Choose the SOW")
@@ -140,7 +140,7 @@ async def upload_job_codes(file: UploadFile = File(...), db: Session = Depends(g
         result = jcm.upload(db, ru.read_table(raw, file.filename))
     except ru.UploadError as e:
         db.rollback()
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     applied = jcm.apply_to_unmapped(db)
     result["mapped_lines"], result["held_lines"] = applied["mapped"], applied["held"]
     db.flush()
@@ -248,7 +248,7 @@ def _xlsx_to_csv(raw: bytes) -> str:
     try:
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     except Exception:
-        raise HTTPException(422, "Could not read the Excel file. Save it as .xlsx (or CSV) and try again.")
+        raise HTTPException(422, "Could not read the Excel file. Save it as .xlsx (or CSV) and try again.") from None
     out = io.StringIO()
     w = csv.writer(out)
     ws = wb.worksheets[0]
@@ -328,7 +328,7 @@ def _ingest_timelog(db: Session, text: str, filename: str | None, user) -> dict:
     try:
         parsed = zoho.parse_timelog_csv(text)
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     rows = parsed["rows"]
     if not rows:
         raise HTTPException(422, "No days found in the timelog file. Expected Emp ID, Emp Name, Job Name, Status and one column per day.")
@@ -380,7 +380,7 @@ async def upload_ctr(file: UploadFile = File(...), db: Session = Depends(get_db)
     try:
         rows = zoho.parse_ctr_csv(text)
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     if not rows:
         raise HTTPException(422, "No timesheet rows found. Expected columns like Staff Name, Employee ID, Job Code, Project Description, Approving Manager, Date, Hours (or one column per day).")
     result = zoho.ingest_ctr(db, rows, "ctr_upload")
@@ -399,7 +399,7 @@ async def _reference_upload(kind: str, file: UploadFile, db: Session, user) -> d
         result = (ru.upload_leaves if kind == "Leave" else ru.upload_holidays)(db, rows)
     except ru.UploadError as e:
         db.rollback()
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     audit(db, user, "upload", kind, None, {"file": file.filename, "rows": result["rows"], "created": result["created"],
                                             "updated": result["updated"], "skipped": len(result["skipped"])})
     db.commit()
@@ -428,7 +428,7 @@ def sync(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(req
     except zoho.ZohoError as e:
         zoho.record_run(db, source, "error", {"error": str(e)})
         db.commit()
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     db.commit()
     return out
 

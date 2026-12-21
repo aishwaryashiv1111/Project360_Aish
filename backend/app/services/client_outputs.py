@@ -146,7 +146,10 @@ def sow_tracker_rows(db: Session, account_id: int | None = None) -> list[dict]:
                          and not (p.issued_by.lower() == client_short(acc).lower() or p.issued_by.lower() in acc.name.lower())), None)
         fieldglass = route == "fieldglass"
         na = "N/A"
-        portal = lambda d: d if d else (None if fieldglass else na)
+
+        def portal(d, fieldglass=fieldglass, na=na):
+            return d if d else (None if fieldglass else na)
+
         notes = []
         for n in s.status_notes or []:
             notes.append((n.get("on") or "", n.get("text") or ""))
@@ -295,19 +298,19 @@ def invoice_register_rows(db: Session, date_from: date | None = None, date_to: d
         proj = db.get(Project, inv.project_id)
         acc = db.get(Account, proj.account_id)
         po = db.get(PurchaseOrder, inv.po_id) if inv.po_id else None
-        qty_lines = [l for l in inv.lines or [] if l.get("unit") in ("days", "hours")]
-        breakdown = [b for l in inv.lines or [] for b in l.get("breakdown", [])]
+        qty_lines = [ln for ln in inv.lines or [] if ln.get("unit") in ("days", "hours")]
+        breakdown = [b for ln in inv.lines or [] for b in ln.get("breakdown", [])]
         units = qty_lines or breakdown
-        rates = {l.get("rate") for l in units}
+        rates = {ln.get("rate") for ln in units}
         start, end = (month_bounds(inv.period) if inv.period else (None, None))
-        tracker_po = next((l["po_number"] for l in inv.lines or [] if l.get("po_number")), None)  # imported history (E12-S05)
+        tracker_po = next((ln["po_number"] for ln in inv.lines or [] if ln.get("po_number")), None)  # imported history (E12-S05)
         paid = inv.amount_paid if inv.amount_paid is not None else (inv.total if inv.status == "Paid" else None)
         rows.append({
             "invoice_id": inv.id, "BU ID": acc.bu_id, "Invoice Number": inv.number,
             "Company Name": inv.bill_to_name or acc.name, "Invoice Date": inv.issue_date,
             "Inv From": inv.period_from or start, "Inv To": inv.period_to or end,
             "Rate": rates.pop() if len(rates) == 1 else None,
-            "Days/Hrs": r2(sum(l.get("quantity") or 0 for l in units)) if any(l.get("quantity") is not None for l in units) else None,
+            "Days/Hrs": r2(sum(ln.get("quantity") or 0 for ln in units)) if any(ln.get("quantity") is not None for ln in units) else None,
             "Net Invoice Amount": inv.subtotal, "VAT": inv.tax, "Gross Invoice Amount": inv.total,
             "Paid Amount": paid if paid else None, "Paid Date": inv.paid_date,
             "Comments": inv.client_reference or (po.po_number if po else None),

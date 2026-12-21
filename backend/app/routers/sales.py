@@ -108,7 +108,7 @@ def start_call(data: dict = Body(...), db: Session = Depends(get_db), user=Depen
     except comms.CommsError as e:
         c.status, c.meta = "failed", {"error": str(e)}
         db.commit()
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     c.external_id, c.provider, c.status = res["sid"], res["provider"], res["status"]
     if res["provider"] == "mock":  # simulate the provider's completion callback
         _apply_call_result(db, c, comms.mock_call_result(record))
@@ -156,7 +156,7 @@ def recording(cid: int, db: Session = Depends(get_db), user=Depends(current_user
     try:
         content, ctype = comms.fetch_recording(c.recording_url)
     except comms.CommsError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     audit(db, user, "play_recording", "Communication", c.id)
     db.commit()
     return Response(content, media_type=ctype, headers={"Cache-Control": "private, no-store"})
@@ -246,7 +246,7 @@ def wa_send(data: dict = Body(...), db: Session = Depends(get_db), user=Depends(
     except comms.CommsError as e:
         c.status, c.meta = "failed", {"error": str(e)}
         db.commit()
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     c.external_id, c.provider, c.status = res["id"], res["provider"], "sent"
     if deal:
         db.add(Activity(deal_id=deal.id, kind="WhatsApp", user_id=user.id, note=f"WhatsApp to {contact.name}: {body[:200]}"))

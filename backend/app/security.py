@@ -36,7 +36,7 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), d
     try:
         data = jwt.decode(creds.credentials, settings.jwt_secret, algorithms=["HS256"])
     except jwt.PyJWTError:
-        raise HTTPException(401, "Invalid or expired token")
+        raise HTTPException(401, "Invalid or expired token") from None
     user = db.get(User, int(data["sub"]))
     if not user or not user.active:
         raise HTTPException(401, "User disabled")

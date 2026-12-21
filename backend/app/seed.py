@@ -27,7 +27,7 @@ from .models import (
 )
 from .security import hash_password
 
-PASSWORD = "Project360!"
+PASSWORD = "Project360!"  # noqa: S105  # published demo password; SEED_DEMO is refused in production
 
 STANDARD_SECTIONS = [
     {"title": "Parties", "body": "This Statement of Work ({{sow_number}}) is entered into between {{entity_name}} (\"Supplier\") and {{client_name}} (\"Client\") on {{today}}."},
@@ -79,17 +79,17 @@ def seed(db: Session):
     ])
     db.add_all([FxRate(currency=c, rate_to_reporting=r) for c, r in
                 [("GBP", 1), ("USD", 0.79), ("EUR", 0.85), ("INR", 0.0094), ("AED", 0.215)]])
-    db.add_all([RateCard(role=r, location=l, currency="GBP", bill_rate_day=b, cost_rate_day=c) for r, l, b, c in [
+    db.add_all([RateCard(role=r, location=ln, currency="GBP", bill_rate_day=b, cost_rate_day=c) for r, ln, b, c in [
         ("Solution Architect", "Onshore", 950, 620), ("Delivery Manager", "Offshore", 450, 190),
         ("Tech Lead", "Offshore", 400, 150), ("Senior Integration Engineer", "Offshore", 330, 115),
         ("Integration Engineer", "Offshore", 260, 85), ("QA Automation Engineer", "Offshore", 230, 78),
         ("DevOps Engineer", "Offshore", 300, 105)]])
-    db.add_all([Holiday(location=l, day=d, name=n) for l, d, n in [
+    db.add_all([Holiday(location=ln, day=d, name=n) for ln, d, n in [
         ("India", date(2026, 10, 2), "Gandhi Jayanti"), ("India", date(2026, 10, 20), "Dussehra"),
         ("India", date(2026, 11, 9), "Diwali"), ("India", date(2026, 12, 25), "Christmas"),
         ("UK", date(2026, 12, 25), "Christmas Day"), ("UK", date(2026, 12, 28), "Boxing Day (substitute)")]])
     db.flush()
-    admin, head, sales, pmohead = users["admin"], users["accounthead"], users["sales"], users["pmohead"]
+    admin, head, sales = users["admin"], users["accounthead"], users["sales"]
 
     vf = Account(name="Vodafone UK", industry="Telecoms", country="United Kingdom", website="https://www.vodafone.co.uk",
                  account_head_id=head.id, entity_code="UK", procurement_system="SAP Fieldglass (SOW, GRN) + SAP Ariba (PO, invoice)")
@@ -112,8 +112,8 @@ def seed(db: Session):
         SowTemplate(name="Vodafone client template", account_id=vf.id, billing_model="Time & Material", sections=VF_SECTIONS,
                     description="Client-mandated structure for Vodafone SOWs and extensions (uploaded to SAP Fieldglass)"),
     ])
-    emps = [Employee(emp_code=c, name=n, designation=d, location=l, cost_rate_day=cr, cost_currency="GBP", email=f"{c.lower()}@sandhata.com")
-            for c, n, d, l, cr in [
+    emps = [Employee(emp_code=c, name=n, designation=d, location=ln, cost_rate_day=cr, cost_currency="GBP", email=f"{c.lower()}@sandhata.com")
+            for c, n, d, ln, cr in [
                 ("SAN1001", "Karthik Reddy", "Tech Lead", "India", 150), ("SAN1002", "Divya Menon", "Senior Integration Engineer", "India", 115),
                 ("SAN1003", "Rahul Verma", "Integration Engineer", "India", 85), ("SAN1004", "Sneha Patil", "QA Automation Engineer", "India", 78),
                 ("SAN1005", "Arjun Das", "DevOps Engineer", "India", 105), ("SAN2001", "Oliver Brown", "Solution Architect", "UK", 620),
@@ -267,7 +267,7 @@ def seed_sales_reference(db: Session, demo: bool = True):
         db.commit()
         return
 
-    rnd = random.Random(360)
+    rnd = random.Random(360)  # noqa: S311  # seeded demo data, reproducible
     users = {u.email.split("@")[0]: u for u in db.query(User)}
     phones = {"accounthead": "+919000010001", "sales": "+447700900101", "sowlead": "+919000010002", "pmolead": "+919000010003",
               "pmohead": "+919000010004", "finance": "+447700900102"}
@@ -327,7 +327,7 @@ def seed_sales_reference(db: Session, demo: bool = True):
                                      body=rnd.choice(["Thanks, will review and revert.", "Thursday works.", "Received, sharing internally.",
                                                       "Can you send the rate card as well?"]),
                                      external_id=f"wamid.seed.in.{rep.id}.{i}", created_at=when + timedelta(minutes=rnd.randint(5, 240))))
-        for i in range(4 if rep is reps[0] else 6):
+        for _ in range(4 if rep is reps[0] else 6):
             deal = rnd.choice(deals) if deals else None
             if deal:
                 db.add(Activity(deal_id=deal.id, kind="Meeting", user_id=rep.id, note=rnd.choice(["Workshop with client architects", "Commercial review", "Exec sponsor check-in"]),

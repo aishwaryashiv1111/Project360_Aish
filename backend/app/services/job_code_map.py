@@ -187,7 +187,7 @@ def _key_for(job: str, project: str, client: str) -> str:
     """The unique job_code of a scoped row: 'Development | Alpha Portal | Vodafone'."""
     key = " | ".join(x for x in (job, project, client) if x)
     if len(key) > KEY_LEN:
-        key = key[:KEY_LEN - 9] + " #" + hashlib.sha1(key.encode()).hexdigest()[:7]
+        key = key[:KEY_LEN - 9] + " #" + hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:7]
     return key
 
 
@@ -199,7 +199,7 @@ def code_for(job: str, project: str | None, client: str | None, taken: set) -> s
     at most 80 characters."""
     code = _key_for(job, project or "", client or "")
     if code in taken:
-        code = _key_for(code[:KEY_LEN - 9] + " #" + hashlib.sha1(f"{code}|{len(taken)}".encode()).hexdigest()[:7], "", "")
+        code = _key_for(code[:KEY_LEN - 9] + " #" + hashlib.sha1(f"{code}|{len(taken)}".encode(), usedforsecurity=False).hexdigest()[:7], "", "")
     return code
 
 

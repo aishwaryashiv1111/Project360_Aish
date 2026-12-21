@@ -86,7 +86,7 @@ def read_tracker(raw: bytes, acc: Account) -> tuple[dict, list[tuple[int, list]]
     try:
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     except Exception:
-        raise TrackerError("Could not read the Excel file. Save it as .xlsx and try again.")
+        raise TrackerError("Could not read the Excel file. Save it as .xlsx and try again.") from None
     for ws in wb.worksheets:
         rows, header_at, blank = [], None, 0
         for n, r in enumerate(ws.iter_rows(values_only=True), start=1):
@@ -231,11 +231,13 @@ def import_tracker(db: Session, raw: bytes, acc: Account, project: Project | Non
                                .order_by(Project.id.desc()).first())
 
     for n, cells in rows:
-        cell = lambda k: (cells[cols[k]] if k in cols and cols[k] < len(cells) else None)  # noqa: E731
+        def cell(k, cells=cells):
+            return cells[cols[k]] if k in cols and cols[k] < len(cells) else None
+
         ref = _text(cell("Sandhata Ref"))
         notes: list[str] = []
 
-        def skip(reason):
+        def skip(reason, n=n, ref=ref):
             report["skipped"].append({"row": n, "ref": ref, "reason": reason})
 
         if not ref:
@@ -321,11 +323,11 @@ def _apply_row(db, s: Sow, p: Project, acc: Account, cell, current: dict, users,
         try:
             dates[key] = _date(cell(key))
         except ValueError:
-            raise ValueError(f"{key}: '{cell(key)}' is not a date")
+            raise ValueError(f"{key}: '{cell(key)}' is not a date") from None
     try:
         gbp, other = _money(cell("SOW Value (GBP)")), _money(cell("SOW Value (Other)"))
     except ValueError:
-        raise ValueError("SOW Value is not a number")
+        raise ValueError("SOW Value is not a number") from None
     if editable:
         start = dates["Start Date"] if differs("Start Date") else s.start_date
         end = dates["End Date"] if differs("End Date") else s.end_date

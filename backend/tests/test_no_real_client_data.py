@@ -35,10 +35,11 @@ PROGRAMME_LABEL = re.compile(r"\b" + "T" + "RE" + r"\b")
 
 
 def _tracked_files():
-    if not shutil.which("git"):
+    git = shutil.which("git")
+    if not git:
         pytest.skip("git is not available")
     try:
-        out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+        out = subprocess.run([git, "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout  # noqa: S603  # fixed argv
     except (subprocess.CalledProcessError, OSError):
         pytest.skip("not a git checkout")
     return [ROOT / p for p in out.decode().split("\0") if p]

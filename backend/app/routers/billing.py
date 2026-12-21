@@ -67,7 +67,7 @@ async def import_tracker(file: UploadFile = File(...), db: Session = Depends(get
         result = iti.import_tracker(db, iti.read_tracker(raw))
     except iti.TrackerImportError as e:
         db.rollback()
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     audit(db, user, "upload", "InvoiceTracker", None, {"file": file.filename, "rows": result["rows"], "created": result["created"],
                                                         "updated": result["updated"], "skipped": len(result["skipped"]),
                                                         "totals": result["totals"]})
@@ -122,8 +122,8 @@ def document(inv_id: int, db: Session = Depends(get_db), user=Depends(require(*I
     d = inv_dict(db, i)
     e = db.query(Entity).filter(Entity.code == i.entity_code).first()
     acc = db.get(Account, db.get(Project, i.project_id).account_id)
-    rows = "".join(f"<tr><td>{html.escape(str(l['description']))}</td><td style=text-align:right>{_num(l.get('quantity', 1), 'g')} {l.get('unit', '')}</td>"
-                   f"<td style=text-align:right>{_num(l.get('rate'), ',.2f')}</td><td style=text-align:right>{l['amount']:,.2f}</td></tr>" for l in i.lines)
+    rows = "".join(f"<tr><td>{html.escape(str(ln['description']))}</td><td style=text-align:right>{_num(ln.get('quantity', 1), 'g')} {ln.get('unit', '')}</td>"
+                   f"<td style=text-align:right>{_num(ln.get('rate'), ',.2f')}</td><td style=text-align:right>{ln['amount']:,.2f}</td></tr>" for ln in i.lines)
     return HTMLResponse(f"""<!doctype html><html><head><meta charset=utf-8><title>{i.number or 'Draft invoice'}</title><style>
 body{{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;color:#222}} table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ddd;padding:8px;font-size:13px;text-align:left}} .r{{text-align:right}}</style></head><body>

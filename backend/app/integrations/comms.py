@@ -97,7 +97,9 @@ def mock_recording(seconds: float = 3.0) -> bytes:
     rate = 8000
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
         frames = b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * (440 if (i // rate) % 2 == 0 else 660) * i / rate)))
                           for i in range(int(rate * seconds)))
         w.writeframes(frames)
@@ -105,8 +107,9 @@ def mock_recording(seconds: float = 3.0) -> bytes:
 
 
 def mock_call_result(do_record: bool) -> dict:
-    status = random.choices(["completed", "no-answer", "busy"], weights=[7, 2, 1])[0]
-    dur = random.randint(45, 600) if status == "completed" else 0
+    # mock mode only: simulated call outcomes, nothing security-related
+    status = random.choices(["completed", "no-answer", "busy"], weights=[7, 2, 1])[0]  # noqa: S311
+    dur = random.randint(45, 600) if status == "completed" else 0  # noqa: S311
     return {"status": status, "duration": dur, "recording_url": "mock://recording" if (status == "completed" and do_record) else None}
 
 

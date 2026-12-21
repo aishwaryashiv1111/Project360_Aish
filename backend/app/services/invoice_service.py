@@ -97,7 +97,7 @@ def _new_invoice(db: Session, sow: Sow, kind: str, lines: list, period: str | No
     entity = db.query(Entity).filter(Entity.code == sow.entity_code).first()
     bill_to = bill_to_for(db, sow)
     acc_name = db.get(Project, sow.project_id).account.name
-    subtotal = r2(sum(l["amount"] for l in lines))
+    subtotal = r2(sum(ln["amount"] for ln in lines))
     tax_name, tax_rate = tax_for(bill_to, entity)  # VAT follows the bill-to company (e.g. none for Vodafone Procurement Co.)
     tax = r2(subtotal * tax_rate / 100)
     p_from, p_to = month_bounds(period) if period else (None, None)
@@ -188,14 +188,14 @@ def invoice_month(db: Session, sow: Sow, month: str, user: User, override_reason
             raise HTTPException(400, f"{sow.number} is capped by milestone, but no milestone is due in {month}. Add one on the SOW.")
         if ms.status == "Invoiced":
             raise HTTPException(400, f"The {month} milestone of {sow.number} is already invoiced")
-        tm = r2(sum(l["amount"] for l in lines))
+        tm = r2(sum(ln["amount"] for ln in lines))
         if tm > ms.amount:
-            days = r2(sum(l["quantity"] for l in lines))
+            days = r2(sum(ln["quantity"] for ln in lines))
             lines = [{"description": f"{sow.title} · {ms.name} · {days:g} days per timesheet (value {tm:,.2f}, capped at milestone)",
                       "quantity": 1, "unit": "milestone", "rate": ms.amount, "amount": ms.amount, "breakdown": lines}]
         ms.status = "Invoiced"
         extra["milestone_id"] = ms.id
-    amount = sum(l["amount"] for l in lines)
+    amount = sum(ln["amount"] for ln in lines)
     po = _checks(db, sow, amount, override_reason, user)  # the tracker override never waives the PO check
     saved = "\n".join(x for x in (override_reason, history_note) if x) or None
     return _new_invoice(db, sow, "Monthly", lines, month, po, saved, **extra)
@@ -219,7 +219,7 @@ def post_to_accounting(db: Session, inv: Invoice, user: User) -> dict:
     try:
         res = accounting.post_invoice(db, inv)
     except accounting.AccountingError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     if not inv.number:
         inv.number = inv.accounting_number
     events.emit(db, "invoice.posted", {"invoice_id": inv.id, "system": inv.accounting_system, "number": inv.accounting_number})

@@ -54,7 +54,7 @@ def read_tracker(raw: bytes) -> list[tuple[int, dict, set]]:
         values = load_workbook(io.BytesIO(raw), data_only=True).worksheets[0]
         formulas = load_workbook(io.BytesIO(raw), data_only=False).worksheets[0]
     except Exception:
-        raise TrackerImportError("Could not read the Excel file. Save it as .xlsx and try again.")
+        raise TrackerImportError("Could not read the Excel file. Save it as .xlsx and try again.") from None
     grid = [list(r) for r in values.iter_rows(values_only=True)]
     fgrid = [list(r) for r in formulas.iter_rows(values_only=True)]
     header_at = next((i for i, r in enumerate(grid) if any(v not in (None, "") for v in r)), None)
@@ -103,7 +103,7 @@ def _amount(cells: dict, formulas: set, key: str, blank=0.0) -> float | None:
     try:
         return r2(float(str(v).replace(",", "").replace("£", "").replace("$", "")))
     except ValueError:
-        raise RowError(f"{COLUMNS[key]} is not a number: {v}")
+        raise RowError(f"{COLUMNS[key]} is not a number: {v}") from None
 
 
 def _date(cells: dict, key: str) -> date | None:
@@ -113,7 +113,7 @@ def _date(cells: dict, key: str) -> date | None:
     try:
         return parse_date(v)
     except ValueError:
-        raise RowError(f"{COLUMNS[key]} is not a date: {v}")
+        raise RowError(f"{COLUMNS[key]} is not a date: {v}") from None
 
 
 def _resolve(db: Session, bu: str | None, company: str | None) -> tuple[Account, BillToCompany | None]:

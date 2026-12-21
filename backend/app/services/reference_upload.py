@@ -52,7 +52,7 @@ def read_table(raw: bytes, filename: str | None) -> list[tuple[int, dict]]:
         try:
             wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
         except Exception:
-            raise UploadError("Could not read the Excel file. Save it as .xlsx (or CSV) and try again.")
+            raise UploadError("Could not read the Excel file. Save it as .xlsx (or CSV) and try again.") from None
         grid = [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
     else:
         grid = list(csv.reader(io.StringIO(raw.decode("utf-8-sig", errors="replace"))))
@@ -102,7 +102,7 @@ def _number(v) -> float:
     try:
         n = float(v)
     except (TypeError, ValueError):
-        raise ValueError("Days must be a number")
+        raise ValueError("Days must be a number") from None
     if not math.isfinite(n) or n <= 0:
         raise ValueError("Days must be a number above 0")
     return n

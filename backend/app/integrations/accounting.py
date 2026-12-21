@@ -57,9 +57,9 @@ def _books_customer(db: Session, acc) -> str:
 def _books_post(db: Session, inv: Invoice, acc: Account, ent: Entity, reference: str) -> dict:
     cid = _books_customer(db, acc)
     tax_code = _tax_code(db, inv, ent)
-    lines = [{"name": (l["description"] or "Services")[:100], "description": l["description"], "rate": l["rate"],
-              "quantity": l.get("quantity", 1), **({"tax_id": tax_code} if tax_code else {})}
-             for l in inv.lines]
+    lines = [{"name": (ln["description"] or "Services")[:100], "description": ln["description"], "rate": ln["rate"],
+              "quantity": ln.get("quantity", 1), **({"tax_id": tax_code} if tax_code else {})}
+             for ln in inv.lines]
     body = {"customer_id": cid, "reference_number": reference[:100], "date": date.today().isoformat(),
             "payment_terms": ent.payment_terms_days, "line_items": lines,
             "notes": f"Project 360 invoice {inv.id} · {inv.kind} {inv.period or ''}".strip()}
@@ -78,7 +78,7 @@ def _books_status(inv: Invoice) -> dict:
 
 
 # ------------------------------------------------------------------ Xero
-XERO_TOKEN_URL = "https://identity.xero.com/connect/token"
+XERO_TOKEN_URL = "https://identity.xero.com/connect/token"  # noqa: S105  # an endpoint URL, not a secret
 XERO_API = "https://api.xero.com/api.xro/2.0"
 
 
@@ -141,13 +141,16 @@ def _xero_contact(db: Session, acc) -> str:
 def _xero_post(db: Session, inv: Invoice, acc: Account, ent: Entity, reference: str) -> dict:
     cid = _xero_contact(db, acc)
     tax_code = _tax_code(db, inv, ent)
-    line = lambda l: {"Description": l["description"], "Quantity": l.get("quantity", 1), "UnitAmount": l["rate"],
-                      "AccountCode": ent.accounting_account_code or "200", **({"TaxType": tax_code} if tax_code else {})}
+
+    def line(ln):
+        return {"Description": ln["description"], "Quantity": ln.get("quantity", 1), "UnitAmount": ln["rate"],
+                "AccountCode": ent.accounting_account_code or "200", **({"TaxType": tax_code} if tax_code else {})}
+
     body = {"Invoices": [{"Type": "ACCREC", "Contact": {"ContactID": cid}, "Date": date.today().isoformat(),
                           **({"InvoiceNumber": inv.number} if inv.number else {}),
                           "DueDate": (date.today() + timedelta(days=ent.payment_terms_days)).isoformat(), "Reference": reference[:255],
                           "CurrencyCode": inv.currency, "LineAmountTypes": "Exclusive", "Status": "DRAFT",
-                          "LineItems": [line(l) for l in inv.lines]}]}
+                          "LineItems": [line(ln) for ln in inv.lines]}]}
     out = _xero(db, "POST", "Invoices", json=body)["Invoices"][0]
     return {"id": out["InvoiceID"], "number": out.get("InvoiceNumber"), "status": out.get("Status", "DRAFT")}
 

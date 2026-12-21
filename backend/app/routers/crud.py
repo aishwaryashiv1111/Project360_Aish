@@ -21,7 +21,7 @@ def coerce(model, data: dict, fields: list[str]) -> dict:
             try:
                 v = parse_date(v) if v else None
             except ValueError as e:
-                raise HTTPException(422, str(e))
+                raise HTTPException(422, str(e)) from e
         if v == "" and col is not None and col.nullable:
             v = None
         out[f] = v

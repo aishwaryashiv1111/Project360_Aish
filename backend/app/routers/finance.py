@@ -19,7 +19,7 @@ WRITE = ("finance",)
 
 @router.get("/categories")
 def categories(user=Depends(require(*READ))):
-    return {"categories": fs.CATEGORIES, "lines": [{"key": k, "label": l, "section": s} for k, l, s in fs.LINES]}
+    return {"categories": fs.CATEGORIES, "lines": [{"key": k, "label": ln, "section": s} for k, ln, s in fs.LINES]}
 
 
 @router.get("/company-pnl")

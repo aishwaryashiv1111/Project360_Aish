@@ -410,7 +410,7 @@ async def upload_forecast(sow_id: int, sheet: str | None = None, file: UploadFil
         result = fi.import_forecast(db, s, raw, user, sheet)
     except fi.UploadError as e:
         db.rollback()
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     audit(db, user, "forecast_upload", "Sow", s.id, {
         "file": file.filename, "sheet": result["sheet"], "applied": result["applied"], "lines_read": result["lines_read"],
         "lines_created": result["lines_created"], "skipped": len(result["skipped"]), "replaced_lines": result["replaced_lines"],

@@ -46,7 +46,7 @@ def read_state(state: str) -> dict:
     try:
         data = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
     except jwt.PyJWTError:
-        raise HTTPException(400, "Sign-in expired or was tampered with; please try again")
+        raise HTTPException(400, "Sign-in expired or was tampered with; please try again") from None
     if data.get("typ") != "sso-state":
         raise HTTPException(400, "Invalid sign-in state")
     return data

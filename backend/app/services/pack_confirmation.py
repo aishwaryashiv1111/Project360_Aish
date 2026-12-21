@@ -18,7 +18,7 @@ def _date(v, label: str) -> date | None:
     try:
         d = parse_date(v)
     except ValueError:
-        raise HTTPException(422, f"{label} is not a date")
+        raise HTTPException(422, f"{label} is not a date") from None
     if d and d > date.today():
         raise HTTPException(422, f"{label} cannot be in the future")
     return d

@@ -109,7 +109,7 @@ def mock_pnl(db: Session, ent: Entity, month: str) -> list[dict]:
             staff += _fx_to(db, c[0], c[1], ent.currency)
     if not (rev or staff):
         return []
-    jitter = 0.94 + int(hashlib.md5(f"{ent.code}{month}".encode()).hexdigest()[:4], 16) % 120 / 1000  # stable +-6%
+    jitter = 0.94 + int(hashlib.md5(f"{ent.code}{month}".encode(), usedforsecurity=False).hexdigest()[:4], 16) % 120 / 1000  # stable +-6%
     if rev:
         rows.append({"account_code": "4000", "account_name": "Consulting services income", "account_type": "Income", "amount": round(rev, 2)})
     if staff:

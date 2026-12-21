@@ -15,6 +15,9 @@ target-version = "py312"
 [tool.ruff.lint]
 # E/F: errors, I: import order, B: likely bugs, S: security (bandit rules)
 select = ["E", "F", "I", "B", "S"]
+# Line length is not enforced yet: about 980 existing lines are longer than 120 characters. Rewrapping them is a
+# formatting-only change that should come in its own pull request (ruff format), not mixed with behaviour changes.
+ignore = ["E501"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI dependency markers are meant to be used as argument defaults.

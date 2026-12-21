@@ -205,7 +205,7 @@ def test_next_reconciliation_build_uses_uploaded_leave_and_holidays(c):
         r = c.post("/api/reconciliations/build", headers=h, json={"account_id": acc_id, "month": month})
         assert r.status_code == 200, r.text
         snap = r.json().get("snapshot", r.json())
-        return next(l for l in snap["lines"] if l["employee_id"] == emp_id)
+        return next(ln for ln in snap["lines"] if ln["employee_id"] == emp_id)
 
     before = line()
     assert upload(c, h, "/api/leaves/upload",

@@ -26,7 +26,7 @@ def _d(v):
     try:
         return parse_date(v) if v else None
     except ValueError as e:
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
 
 
 def _json(rows):
@@ -77,7 +77,7 @@ async def import_sow_tracker(account_id: int, project_id: int | None = None, fil
         report = sti.import_tracker(db, raw, acc, project, user)
     except sti.TrackerError as e:
         db.rollback()
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     audit(db, user, "import", "SowTracker", acc.id,
           {"file": file.filename, "project_id": project.id if project else None, "rows": report["rows"], "created": report["created"],
            "updated": report["updated"], "unchanged": report["unchanged"], "skipped": len(report["skipped"]),

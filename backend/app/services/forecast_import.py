@@ -63,7 +63,7 @@ def _as_date(v, label) -> date | None:
     try:
         return parse_date(v)
     except ValueError:
-        raise ValueError(f"{label} is not a date")
+        raise ValueError(f"{label} is not a date") from None
 
 
 def _text(v) -> str:
@@ -100,7 +100,7 @@ def upload_rate_card(db: Session, rows: list[tuple[int, dict]]) -> dict:
             try:
                 rate = _number(_cell(row, cols, "rate"))
             except (TypeError, ValueError):
-                raise ValueError("Day Rate must be a number above 0")
+                raise ValueError("Day Rate must be a number above 0") from None
             if rate <= 0:
                 raise ValueError("Day Rate must be a number above 0")
             vf = _as_date(_cell(row, cols, "valid_from"), "Valid From")
@@ -263,7 +263,7 @@ def read_lines(vals_ws, form_ws, t: dict, currency: str, cards: list[RateCard], 
             continue
         out["lines_read"] += 1
 
-        def skip(reason):
+        def skip(reason, r=r):
             out["skipped"].append({"row": r, "reason": reason})
 
         empty = next((label for k, label in CARD_LABELS.items() if k in ("grade", "role", "location")
@@ -377,7 +377,7 @@ def import_forecast(db: Session, sow: Sow, raw: bytes, user: User, sheet: str | 
         vals_wb = load_workbook(io.BytesIO(raw), data_only=True)
         form_wb = load_workbook(io.BytesIO(raw), data_only=False)
     except Exception:
-        raise UploadError("Could not read the Excel file. Save it as .xlsx and try again.")
+        raise UploadError("Could not read the Excel file. Save it as .xlsx and try again.") from None
     vals_ws, t = pick_sheet(vals_wb, sow, sheet)
     form_ws = form_wb[vals_ws.title]
     cards = db.query(RateCard).all()
@@ -452,7 +452,7 @@ def apply_milestones(db: Session, sow: Sow, rows: list[dict], total: float, star
         amounts[-1] = r2(total - sum(amounts[:-1]))  # the rounding difference goes on the last milestone
     existing = {norm(m.name): m for m in db.query(Milestone).filter(Milestone.sow_id == sow.id).order_by(Milestone.id)}
     named = set()
-    for m, amount in zip(rows, amounts):
+    for m, amount in zip(rows, amounts, strict=True):
         named.add(norm(m["name"]))
         if m["due"] and start and end and not (start <= m["due"] <= end):
             warnings.append({"row": m["row"], "message": f"Milestone '{m['name']}' date {m['due'].isoformat()} is outside "

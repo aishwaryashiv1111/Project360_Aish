@@ -57,8 +57,8 @@ def test_full_lead_to_cash(c):
 
     emp = c.post("/api/employees", json={"emp_code": "T001", "name": "Test Person", "location": "India", "cost_rate_day": 2000,
                                          "cost_currency": "INR"}, headers=pmo).json()
-    fl = c.post(f"/api/sows/{sow['id']}/forecast", json={"role": "Engineer", "employee_id": emp["id"], "bill_rate_day": 5000,
-                                                          "cost_rate_day": 2000, "mandays": {"2026-11": 20}}, headers=pmo).json()
+    c.post(f"/api/sows/{sow['id']}/forecast", json={"role": "Engineer", "employee_id": emp["id"], "bill_rate_day": 5000,
+                                                     "cost_rate_day": 2000, "mandays": {"2026-11": 20}}, headers=pmo).json()
     fc = c.get(f"/api/sows/{sow['id']}/forecast", headers=pmo).json()
     assert fc["revenue"] == 100000 and fc["cost"] == 40000 and fc["margin_pct"] == 60
 
@@ -123,7 +123,7 @@ def test_full_lead_to_cash(c):
 
 
 def test_milestone_invoice_once(c):
-    fin, pmo = login(c, "finance"), login(c, "pmohead")
+    fin = login(c, "finance")
     billable = c.get("/api/invoices/billable?month=2026-11", headers=fin).json()
     ms = billable["milestones"][0]
     # Northbridge PO not received: finance may override with a reason

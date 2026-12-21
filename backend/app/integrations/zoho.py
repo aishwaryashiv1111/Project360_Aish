@@ -257,7 +257,7 @@ def ingest_ctr(db: Session, rows: list[dict], source: str) -> dict:
         if status != "Approved":  # a Pending line must not overwrite the Approved line for the same day and job
             ext += f"|{status.lower()}"
         if len(ext) > 80:
-            ext = "h:" + hashlib.sha1(ext.encode()).hexdigest()
+            ext = "h:" + hashlib.sha1(ext.encode(), usedforsecurity=False).hexdigest()
         ts = db.query(Timesheet).filter(Timesheet.external_id == ext).first()
         m = matcher.match_line(r)
         fields = dict(employee_id=emp.id if emp else None, staff_name=r.get("staff_name") or (emp.name if emp else "?"),
@@ -281,7 +281,7 @@ def ingest_ctr(db: Session, rows: list[dict], source: str) -> dict:
 # ------------------------------------------------------------------ mock data
 def _mock_ctr(db: Session, month: str) -> list[dict]:
     """Simulates Zoho People/Analytics output from the roster: 8h per working day, a few gaps and leave days."""
-    rnd = random.Random(month)
+    rnd = random.Random(month)  # noqa: S311  # seeded mock data, reproducible per month
     start, end = month_bounds(month)
     rows = []
     leaves = {(lv.employee_id, lv.day) for lv in db.query(Leave).filter(Leave.day >= start, Leave.day <= end)}

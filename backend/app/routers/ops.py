@@ -35,7 +35,7 @@ def crm_sync(db: Session = Depends(get_db), user=Depends(require("sales", "pmo",
         out = zoho_crm.sync(db)
     except Exception as e:  # ZohoError / network
         db.rollback()
-        raise HTTPException(502, f"Zoho CRM sync failed: {e}")
+        raise HTTPException(502, f"Zoho CRM sync failed: {e}") from e
     audit(db, user, "sync", "zoho_crm", None, {"deals": out["deals"]})
     db.commit()
     return out

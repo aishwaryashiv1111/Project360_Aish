@@ -55,7 +55,7 @@ async def upload_rate_card(file: UploadFile = File(...), db: Session = Depends(g
         result = fi.upload_rate_card(db, ru.read_table(raw, file.filename))
     except ru.UploadError as e:
         db.rollback()
-        raise HTTPException(422, str(e))
+        raise HTTPException(422, str(e)) from e
     audit(db, user, "upload", "RateCard", None, {"file": file.filename, "rows": result["rows"], "created": result["created"],
                                                   "updated": result["updated"], "unchanged": result["unchanged"],
                                                   "skipped": len(result["skipped"]), "cost_not_set": result["cost_not_set"]})
@@ -141,7 +141,10 @@ def status(db: Session = Depends(get_db), user=Depends(current_user)):
 def _client_tables(db: Session) -> dict:
     """The datasets behind the SOW tracker, client timesheet packs and invoice register, for Zoho Analytics dashboards."""
     from ..services import client_outputs as co
-    flat = lambda rows: [{k: (v.isoformat() if isinstance(v, date) else v) for k, v in r.items()} for r in rows]
+
+    def flat(rows):
+        return [{k: (v.isoformat() if isinstance(v, date) else v) for k, v in r.items()} for r in rows]
+
     last = (date.today().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     packs = []
     for s in db.query(Sow).filter(Sow.status == "Signed"):
@@ -167,7 +170,7 @@ def push_analytics(data: dict = Body(default={}), db: Session = Depends(get_db),
     except zoho.ZohoError as e:
         zoho.record_run(db, "zoho_analytics_push", "error", {"error": str(e)})
         db.commit()
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     zoho.record_run(db, "zoho_analytics_push", "success", result)
     events.emit(db, "analytics.pushed", result)
     db.commit()
@@ -180,7 +183,7 @@ def sync_employees(db: Session = Depends(get_db), user=Depends(require("pmo"))):
     try:
         rows = zoho.people_fetch_employees()
     except zoho.ZohoError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     from ..models import PayrollCost
     from ..services.finance_service import monthly_ctc
     created = ctc_updates = 0

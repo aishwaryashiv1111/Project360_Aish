@@ -229,8 +229,8 @@ class Ctx:
         """(entity, month) -> list of LedgerLine; synced rows win over uploaded ones."""
         if self._ledger is None:
             by = defaultdict(lambda: defaultdict(list))
-            for l in self.db.query(LedgerLine):
-                by[(l.entity_code, l.month)][l.source].append(l)
+            for ln in self.db.query(LedgerLine):
+                by[(ln.entity_code, ln.month)][ln.source].append(ln)
             self._ledger = {}
             for k, srcs in by.items():
                 synced = [x for s, rows in srcs.items() if s != "upload" for x in rows]
@@ -250,10 +250,10 @@ class Ctx:
         if not rows:
             return None
         out = defaultdict(float)
-        for l in rows:
-            cat, _ = categorise(l.account_name, l.account_type, self.maps, l.account_code)
+        for ln in rows:
+            cat, _ = categorise(ln.account_name, ln.account_type, self.maps, ln.account_code)
             if cat != "exclude":
-                out[cat] += fx(self.db, l.amount, l.currency)
+                out[cat] += fx(self.db, ln.amount, ln.currency)
         return out
 
     def forecast_revenue(self) -> dict:
@@ -366,7 +366,7 @@ def company_pnl(db: Session, year: int, entity: str | None = None, through: str 
     ytd = {k: sum(grid[m][k] for m in months) for k, _, _ in LINES}
     ytd_t = _totals(ytd)
     out = {"currency": settings.reporting_currency, "year": year, "through": through, "entity": entity,
-           "lines": [{"key": k, "label": l, "section": s} for k, l, s in LINES], "months": month_rows,
+           "lines": [{"key": k, "label": ln, "section": s} for k, ln, s in LINES], "months": month_rows,
            "ytd": {**{k: r2(v) for k, v in ytd.items()}, **{k: r2(v) for k, v in ytd_t.items()}},
            "by_entity": [{"entity": e, **{k: r2(v) for k, v in ev.items()}, **{k: r2(v) for k, v in _totals(ev).items()}}
                          for e, ev in by_entity.items() if any(ev.values())]}
@@ -509,7 +509,10 @@ def revenue_margin(db: Session, year: int) -> dict:
     p = pnl(db, year)
     tot = sum(a["revenue"] + a.get("unbilled", 0) for a in p["by_account"]) or 0
     ranked = sorted(p["by_account"], key=lambda a: -(a["revenue"] + a.get("unbilled", 0)))
-    share = lambda n: r2(sum(a["revenue"] + a.get("unbilled", 0) for a in ranked[:n]) / tot * 100) if tot else 0
+
+    def share(n):
+        return r2(sum(a["revenue"] + a.get("unbilled", 0) for a in ranked[:n]) / tot * 100) if tot else 0
+
     return {**p, "concentration": {"top_client": ranked[0]["account"] if ranked else None, "top1_pct": share(1), "top5_pct": share(5),
                                    "clients": len(ranked)}}
 
@@ -524,7 +527,7 @@ def checks(db: Session, ctx: Ctx, months: list[str]) -> list[dict]:
             if active:
                 out.append({"severity": "high", "title": f"{e.code}: no ledger for {prev} yet",
                             "detail": "Overheads use the run-rate until the nightly sync finds the month (or Finance uploads it)."})
-    for (ent, m), rows in ctx.ledger().items():
+    for (ent, m), _rows in ctx.ledger().items():
         if m not in months or m >= ctx.current:
             continue
         cats = ctx.ledger_cats(ent, m) or {}
@@ -543,8 +546,8 @@ def checks(db: Session, ctx: Ctx, months: list[str]) -> list[dict]:
     if missing:
         out.append({"severity": "medium", "title": f"{len(missing)} employees have no CTC",
                     "detail": "Their cost uses the rate-card cost rate and is left out of the bench / support split: " + ", ".join(missing[:8])})
-    guessed = {(l.account_code, l.account_name) for rows in ctx.ledger().values() for l in rows
-               if categorise(l.account_name, l.account_type, ctx.maps, l.account_code)[1]}
+    guessed = {(ln.account_code, ln.account_name) for rows in ctx.ledger().values() for ln in rows
+               if categorise(ln.account_name, ln.account_type, ctx.maps, ln.account_code)[1]}
     if guessed:
         out.append({"severity": "low", "title": f"{len(guessed)} GL accounts mapped by guess",
                     "detail": "Confirm their category once under Reports → Finance data → GL mapping."})
@@ -594,7 +597,7 @@ def _month(v: str) -> str:
     try:
         return parse_date(v if len(v) > 7 else f"01 {v}").strftime("%Y-%m")
     except ValueError:
-        raise HTTPException(422, f"Unrecognised month: {v!r}. Use YYYY-MM.")
+        raise HTTPException(422, f"Unrecognised month: {v!r}. Use YYYY-MM.") from None
 
 
 def _amount(v: str) -> float:
@@ -603,7 +606,7 @@ def _amount(v: str) -> float:
     try:
         x = float(v.strip("()") or 0)
     except ValueError:
-        raise HTTPException(422, f"Unrecognised amount: {v!r}")
+        raise HTTPException(422, f"Unrecognised amount: {v!r}") from None
     return -x if neg else x
 
 
@@ -664,7 +667,7 @@ def data_status(db: Session) -> dict:
         cells = {}
         for m in months:
             rows = ctx.ledger().get((e.code, m))
-            cells[m] = {"source": rows[0].source, "lines": len(rows), "synced_at": max(l.synced_at for l in rows).isoformat()} if rows else None
+            cells[m] = {"source": rows[0].source, "lines": len(rows), "synced_at": max(ln.synced_at for ln in rows).isoformat()} if rows else None
         grid.append({"entity": e.code, "system": e.accounting_system or "none", "org_id_set": bool(e.accounting_org_id), "months": cells})
     payroll = defaultdict(int)
     for p in db.query(PayrollCost):
@@ -678,14 +681,14 @@ def data_status(db: Session) -> dict:
 def gl_accounts(db: Session) -> list[dict]:
     maps = _maps(db)
     seen = {}
-    for l in db.query(LedgerLine).order_by(LedgerLine.month.desc()):
-        k = (l.account_code, l.account_name)
+    for ln in db.query(LedgerLine).order_by(LedgerLine.month.desc()):
+        k = (ln.account_code, ln.account_name)
         if k in seen:
-            seen[k]["entities"].add(l.entity_code)
+            seen[k]["entities"].add(ln.entity_code)
             continue
-        cat, guessed = categorise(l.account_name, l.account_type, maps, l.account_code)
-        seen[k] = {"account_code": l.account_code, "account_name": l.account_name, "account_type": l.account_type, "category": cat,
-                   "guessed": guessed, "mapped": (l.account_code, l.account_name) in maps, "entities": {l.entity_code}, "last_month": l.month}
+        cat, guessed = categorise(ln.account_name, ln.account_type, maps, ln.account_code)
+        seen[k] = {"account_code": ln.account_code, "account_name": ln.account_name, "account_type": ln.account_type, "category": cat,
+                   "guessed": guessed, "mapped": (ln.account_code, ln.account_name) in maps, "entities": {ln.entity_code}, "last_month": ln.month}
     return sorted(({**v, "entities": sorted(v["entities"])} for v in seen.values()), key=lambda x: (x["category"], x["account_name"]))
 
 

@@ -76,7 +76,10 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
     ts_all = db.query(Timesheet).filter(Timesheet.work_date >= start, Timesheet.work_date <= end).all()
     ts_account = [t for t in ts_all if (t.sow_id in sow_ids) or (t.sow_id is None and t.employee_id in roster_emp_ids)]
     unmapped = defaultdict(lambda: {"hours": 0.0, "staff": set(), "project_description": None})
-    approved = lambda t: (t.approval_status or "Approved") == "Approved"  # only Approved days are billable (E07-S06)
+
+    def approved(t):
+        return (t.approval_status or "Approved") == "Approved"  # only Approved days are billable (E07-S06)
+
     for t in ts_all:
         if t.sow_id is None and (t.employee_id in roster_emp_ids):
             u = unmapped[t.job_code or "(blank)"]
@@ -191,8 +194,8 @@ def build(db: Session, account_id: int, month: str) -> Reconciliation:
                                     "project_description": v["project_description"]} for k, v in unmapped.items()],
             "lines_without_rate": [{"staff_name": ln["staff_name"], "sow_number": ln["sow_number"]} for ln in lines if ln["no_rate"] and ln["actual_days"]],
         },
-        "totals": {"forecast_days": r2(sum(l["forecast_days"] for l in lines)), "actual_days": r2(sum(l["actual_days"] for l in lines)),
-                   "invoiceable_value": r2(sum(l["invoiceable_value"] for l in lines)), "cost": r2(sum(l["cost"] for l in lines))},
+        "totals": {"forecast_days": r2(sum(ln["forecast_days"] for ln in lines)), "actual_days": r2(sum(ln["actual_days"] for ln in lines)),
+                   "invoiceable_value": r2(sum(ln["invoiceable_value"] for ln in lines)), "cost": r2(sum(ln["cost"] for ln in lines))},
     }
     rec = db.query(Reconciliation).filter(Reconciliation.account_id == account_id, Reconciliation.month == month).first()
     if rec and rec.status == "Approved":

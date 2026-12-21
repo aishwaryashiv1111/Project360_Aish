@@ -31,7 +31,7 @@ def _pl_rows(p: dict, month: str) -> list[tuple]:
     cur = next((r for r in p["months"] if r["month"] == month), None) or {}
     y = p["ytd"]
     rows = [("Revenue", cur.get("revenue", 0), y["revenue"], "head")]
-    L = [(l["key"], l["label"], l["section"]) for l in p["lines"]]
+    L = [(ln["key"], ln["label"], ln["section"]) for ln in p["lines"]]
     for key, label, sec in L:
         if sec == "direct":
             rows.append(("  " + label, cur.get(key, 0), y[key], "line"))
@@ -82,9 +82,9 @@ def build_xlsx(d: dict) -> bytes:
     p = d["pnl"]
     ms = [r["month"] for r in p["months"]]
     by = {r["month"]: r for r in p["months"]}
-    keys = [("Revenue", "revenue")] + [(l["label"], l["key"]) for l in p["lines"] if l["section"] == "direct"] + [("Gross margin", "gross_margin"), ("Gross margin %", "gross_margin_pct")] \
-        + [(l["label"], l["key"]) for l in p["lines"] if l["section"] == "overhead"] + [("Total overheads", "overheads"), ("EBITDA", "ebitda"), ("EBITDA %", "ebitda_pct")] \
-        + [(l["label"], l["key"]) for l in p["lines"] if l["section"] == "below"] + [("Net profit", "net_profit")]
+    keys = [("Revenue", "revenue")] + [(ln["label"], ln["key"]) for ln in p["lines"] if ln["section"] == "direct"] + [("Gross margin", "gross_margin"), ("Gross margin %", "gross_margin_pct")] \
+        + [(ln["label"], ln["key"]) for ln in p["lines"] if ln["section"] == "overhead"] + [("Total overheads", "overheads"), ("EBITDA", "ebitda"), ("EBITDA %", "ebitda_pct")] \
+        + [(ln["label"], ln["key"]) for ln in p["lines"] if ln["section"] == "below"] + [("Net profit", "net_profit")]
     rows = [[label] + [r2x(by[m].get(k)) for m in ms] + [r2x(p["ytd"].get(k))] for label, k in keys]
     rows.append(["Status"] + [by[m]["status"] for m in ms] + [""])
     sheet(wb.active, "P&L", [f"Management P&L ({cur})"] + [_label(m) for m in ms] + ["YTD"], rows, [34] + [12] * (len(ms) + 1),
@@ -137,8 +137,13 @@ def build_pdf(d: dict) -> bytes:
     navy = colors.HexColor("#1F3A5F")
     cur = d["pnl"]["currency"]
     sym = {"GBP": "£", "USD": "$", "EUR": "€"}.get(cur, cur + " ")
-    money = lambda v: ("-" if not v else (f"({sym}{abs(v):,.0f})" if v < 0 else f"{sym}{v:,.0f}"))
-    pct = lambda v: f"{v:.1f}%"
+
+    def money(v):
+        return "-" if not v else (f"({sym}{abs(v):,.0f})" if v < 0 else f"{sym}{v:,.0f}")
+
+    def pct(v):
+        return f"{v:.1f}%"
+
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm, bottomMargin=12 * mm,
                             title=f"Sandhata C-suite pack {_label(d['month'])}")

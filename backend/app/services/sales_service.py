@@ -68,7 +68,7 @@ def _dt(v) -> datetime:
     try:
         return datetime.fromisoformat(s)
     except ValueError:
-        raise HTTPException(422, f"Invalid date/time: {v}")
+        raise HTTPException(422, f"Invalid date/time: {v}") from None
 
 
 @events.on("deal.stage_changed")
