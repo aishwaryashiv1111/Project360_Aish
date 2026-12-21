@@ -12,6 +12,7 @@ from app.models import Approval, ForecastLine, Invoice, Sow, User
 from app.services import controls
 
 PAYLOAD = '<script>alert("x")</script>'
+SHORT = "<script>"  # fits a String(20) column such as forecast_lines.location
 
 
 @pytest.fixture(scope="module")
@@ -54,7 +55,7 @@ def test_admin_list_does_not_offer_own_requests(c):
 def test_sow_document_escapes_values_and_blocks_scripts(c):
     with SessionLocal() as db:
         fl = db.query(ForecastLine).join(Sow, Sow.id == ForecastLine.sow_id).first()
-        fid, old, fl.location = fl.id, fl.location, PAYLOAD
+        fid, old, fl.location = fl.id, fl.location, SHORT
         db.commit()
         sid = fl.sow_id
     try:
@@ -64,22 +65,21 @@ def test_sow_document_escapes_values_and_blocks_scripts(c):
             db.get(ForecastLine, fid).location = old
             db.commit()
     assert r.status_code == 200
-    assert PAYLOAD not in r.text and "&lt;script&gt;" in r.text
+    assert f"<td>{SHORT}</td>" not in r.text and "<td>&lt;script&gt;</td>" in r.text
     assert "Content-Security-Policy" in r.text and "default-src 'none'" in r.text
 
 
 def test_invoice_document_escapes_values_and_blocks_scripts(c):
     with SessionLocal() as db:
         inv = db.query(Invoice).first()
-        iid, old = inv.id, (inv.fieldglass_ref, inv.period)
-        inv.fieldglass_ref, inv.period = PAYLOAD, PAYLOAD
+        iid, old = inv.id, inv.fieldglass_ref
+        inv.fieldglass_ref = PAYLOAD  # String(60); period is String(7), too short for a payload
         db.commit()
     try:
         r = c.get(f"/api/invoices/{iid}/document", headers=login(c, "finance"))
     finally:
         with SessionLocal() as db:
-            inv = db.get(Invoice, iid)
-            inv.fieldglass_ref, inv.period = old
+            db.get(Invoice, iid).fieldglass_ref = old
             db.commit()
     assert r.status_code == 200
     assert PAYLOAD not in r.text and "&lt;script&gt;" in r.text
